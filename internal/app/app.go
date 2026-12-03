@@ -131,6 +131,9 @@ Global flags:
                     else brave
   --profile <name>  profile display name or folder name, exact match
   --timeout <dur>   how long to wait on the page (default 30s)
+  --                every word after it is a value, not a flag, for text that
+                    starts with -: bx type <tab> -- "-1 day" (numbers such as
+                    -300 need no --)
 
 Exit codes: 0 success, 1 user error, 2 validation, 3 browser/upstream,
 4 permission (Full Disk Access missing or Allow refused).

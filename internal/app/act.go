@@ -4,12 +4,59 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
 	"github.com/Facets-cloud/bx/internal/daemon"
 	"github.com/Facets-cloud/bx/internal/exit"
 )
+
+// absPath makes a path from the command line absolute, against this
+// command's folder. The daemon that reads or writes it runs in the folder of
+// whichever command started it, where a relative path means another file.
+// An empty path stays empty: the daemon's default.
+func absPath(p string) (string, error) {
+	if p == "" {
+		return "", nil
+	}
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return "", exit.New(exit.User, "%s: %v", p, err)
+	}
+	return abs, nil
+}
+
+// absStepFiles makes the files of a batch's upload steps absolute (see
+// absPath). Steps that aren't valid JSON go to the daemon as they are, for
+// it to say what is wrong; steps without files go unchanged.
+func absStepFiles(steps string) (string, error) {
+	var ss []map[string]json.RawMessage
+	if json.Unmarshal([]byte(steps), &ss) != nil {
+		return steps, nil
+	}
+	changed := false
+	for _, s := range ss {
+		var files []string
+		if json.Unmarshal(s["files"], &files) != nil || len(files) == 0 {
+			continue
+		}
+		for i, f := range files {
+			p, err := absPath(f)
+			if err != nil {
+				return "", err
+			}
+			files[i] = p
+		}
+		s["files"], _ = json.Marshal(files)
+		changed = true
+	}
+	if !changed {
+		return steps, nil
+	}
+	b, _ := json.Marshal(ss)
+	return string(b), nil
+}
 
 // actCall sends an action op with the timeout and prints its ActResult.
 func actCall(e env, op string, args map[string]string, msg string) error {
@@ -103,7 +150,15 @@ func cmdUpload(e env) error {
 	if len(e.pos) < 3 {
 		return exit.New(exit.Validation, "usage: bx upload <tab> <element> <file> [<file> ...]")
 	}
-	b, _ := json.Marshal(e.pos[2:])
+	files := make([]string, 0, len(e.pos)-2)
+	for _, f := range e.pos[2:] {
+		p, err := absPath(f)
+		if err != nil {
+			return err
+		}
+		files = append(files, p)
+	}
+	b, _ := json.Marshal(files)
 	return actCall(e, "upload", map[string]string{"tab": e.pos[0], "selector": e.pos[1], "files": string(b)}, "uploaded")
 }
 
@@ -115,9 +170,13 @@ func cmdDownload(e env) error {
 	if err != nil {
 		return err
 	}
+	dir, err := absPath(e.a.flags["out"])
+	if err != nil {
+		return err
+	}
 	var r daemon.Downloaded
 	if err := e.call("download", map[string]string{"tab": e.pos[0], "selector": e.pos[1],
-		"dir": e.a.flags["out"], "name": e.a.flags["name"], "timeout": t}, &r); err != nil {
+		"dir": dir, "name": e.a.flags["name"], "timeout": t}, &r); err != nil {
 		return err
 	}
 	if e.o.json {
@@ -136,8 +195,12 @@ func cmdPDF(e env) error {
 	if err != nil {
 		return err
 	}
+	dir, err := absPath(e.a.flags["out"])
+	if err != nil {
+		return err
+	}
 	var r daemon.Saved
-	if err := e.call("pdf", map[string]string{"tab": e.pos[0], "dir": e.a.flags["out"], "name": e.a.flags["name"], "timeout": t}, &r); err != nil {
+	if err := e.call("pdf", map[string]string{"tab": e.pos[0], "dir": dir, "name": e.a.flags["name"], "timeout": t}, &r); err != nil {
 		return err
 	}
 	if e.o.json {
@@ -334,6 +397,9 @@ func cmdBatch(e env) error {
 	}
 	t, err := e.a.timeout()
 	if err != nil {
+		return err
+	}
+	if steps, err = absStepFiles(steps); err != nil {
 		return err
 	}
 	var res daemon.BatchResult
