@@ -1,6 +1,7 @@
 package app
 
 import (
+	"strconv"
 	"strings"
 	"time"
 
@@ -27,7 +28,8 @@ var boolFlags = map[string]string{
 }
 
 // args is a parsed command line: positional words and flags, which may
-// appear in any order. "--" ends flag parsing.
+// appear in any order. A negative number, such as a wheel's -300, is a
+// positional word; "--" makes every word after it one.
 type args struct {
 	pos   []string
 	flags map[string]string
@@ -41,7 +43,7 @@ func parseArgs(in []string) (args, error) {
 			a.pos = append(a.pos, in[i+1:]...)
 			break
 		}
-		if !strings.HasPrefix(w, "-") || w == "-" {
+		if !strings.HasPrefix(w, "-") || w == "-" || isNumber(w) {
 			a.pos = append(a.pos, w)
 			continue
 		}
@@ -52,7 +54,7 @@ func parseArgs(in []string) (args, error) {
 		}
 		canon, ok := valueFlags[name]
 		if !ok {
-			return a, exit.New(exit.Validation, "unknown flag %s", name)
+			return a, exit.New(exit.Validation, "unknown flag %s (for a value that starts with -, put -- before it)", name)
 		}
 		if !hasVal {
 			if i+1 >= len(in) {
@@ -64,6 +66,12 @@ func parseArgs(in []string) (args, error) {
 		a.flags[canon] = val
 	}
 	return a, nil
+}
+
+// isNumber reports a word such as -300 or -1.5, which no flag looks like.
+func isNumber(w string) bool {
+	_, err := strconv.ParseFloat(w, 64)
+	return err == nil
 }
 
 func (a args) has(name string) bool { return a.flags[name] == "true" }
