@@ -133,8 +133,9 @@ the CLI and every MCP app read the same settings.
 To skip the Allow dialog entirely, the `launch` tool starts a separate
 copy of the browser just for agents, with its own profile and logins.
 Drive it with `browser: "brave-agent"` (or `chrome-agent`, and so on).
-Any program on your Mac can connect to that copy, so sign in there only to
-what agents need.
+Pass `headless: true` (CLI: `bx launch --headless`) to run it with no
+window. It talks to bx over a private pipe, not a port, but anything that
+can use bx as you can drive it, so sign in there only to what agents need.
 
 ## Security
 

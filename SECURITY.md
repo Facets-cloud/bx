@@ -15,12 +15,14 @@ logins and cookies.
 - **The browser asks first.** Each new DevTools connection makes the browser
   show an Allow dialog. bx holds one connection per browser run, so you
   answer once, after you run a bx command.
-  **Except the agent browser:** `bx launch` starts a separate browser with a
-  debugging port on 127.0.0.1 and no Allow dialog, so any program running
-  on your Mac can drive it. It is opt-in and has its own profile folder;
-  sign in there only to what agents need.
-- **Local only.** bx listens on no network port (the agent browser's
-  debugging port above is the browser's, bound to 127.0.0.1). Commands reach its
+  **Except the agent browser:** `bx launch` (optionally `--headless`, with
+  no window) starts a separate browser with no Allow dialog. Its DevTools
+  run on a pipe that only bx's background process holds, not on a port, so
+  other programs cannot connect to it directly; the browser quits when that
+  process ends. It is opt-in and has its own profile folder; sign in there
+  only to what agents need.
+- **Local only.** Neither bx nor the agent browser listens on a network
+  port. Commands reach its
   background process over a Unix socket in `~/Library/Application Support/bx/`,
   a folder only your user account can open. Any process running as you can
   use that socket, as it could use your browser anyway.

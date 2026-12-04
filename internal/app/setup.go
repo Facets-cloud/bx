@@ -102,8 +102,17 @@ func cmdDoctor(e env) error {
 	add("browser installed", wrapNotFound(err, e.b.Label), e.b.App)
 	ps, err := e.b.Profiles()
 	add("profiles readable", err, fmt.Sprintf("%d profiles", len(ps)))
-	_, err = e.b.WSURL()
-	add("remote debugging on", err, "DevToolsActivePort found")
+	if e.b.Agent {
+		// bx launch runs it with DevTools on a pipe held by the daemon.
+		err = nil
+		if !e.b.Running() {
+			err = exit.New(exit.User, "%s is not running: start it with bx launch --browser %s", e.b.Label, e.b.Name)
+		}
+		add("agent browser running", err, "DevTools on bx's private pipe")
+	} else {
+		_, err = e.b.WSURL()
+		add("remote debugging on", err, "DevToolsActivePort found")
+	}
 	if !e.mcp { // MCP clients don't use the skill
 		add("skill installed", skillInstalled(), "up to date")
 	}
