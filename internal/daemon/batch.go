@@ -25,11 +25,13 @@ type Step struct {
 
 // BatchResult says how many steps ran and where the tab ended up. On a
 // failed step, Error says why and Failed is its index; later steps did not
-// run.
+// run. Retry then says whether the whole batch can run again as it is
+// (exit.RetrySafe) or the steps that ran may have acted (exit.RetryCheck).
 type BatchResult struct {
 	Done   int        `json:"done"`
 	Failed *int       `json:"failed,omitempty"`
 	Error  string     `json:"error,omitempty"`
+	Retry  string     `json:"retry,omitempty"`
 	Last   *ActResult `json:"last,omitempty"`
 	// Changes is what the whole batch changed on the page, as ActResult's.
 	Changes []string `json:"changes,omitempty"`
@@ -46,7 +48,7 @@ func (s *server) batch(id, raw string, timeout time.Duration) (BatchResult, erro
 	var res BatchResult
 	sess, err := s.session(id)
 	if err != nil {
-		return BatchResult{}, err
+		return BatchResult{}, unsent(err)
 	}
 	defer sess.step.Store("")
 	for i, st := range steps {
@@ -56,7 +58,7 @@ func (s *server) batch(id, raw string, timeout time.Duration) (BatchResult, erro
 		sess.step.Store(fmt.Sprintf("%d/%d", i+1, len(steps)))
 		r, err := s.step(id, st, timeout)
 		if err != nil {
-			res.Failed, res.Error = &i, err.Error()
+			res.Failed, res.Error, res.Retry = &i, err.Error(), batchRetry(steps[:i], st, err)
 			return res, nil
 		}
 		res.Done = i + 1

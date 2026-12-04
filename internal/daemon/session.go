@@ -203,7 +203,7 @@ type ActResult struct {
 // stop changing. A dialog that opens ends the wait and is reported.
 func (s *server) act(sess *tabSession, timeout time.Duration, fn func(ctx context.Context) error) (ActResult, error) {
 	if err := sess.errIfDialog(); err != nil {
-		return ActResult{}, err
+		return ActResult{}, unsent(err)
 	}
 	actx, interrupt := context.WithCancelCause(sess.ctx)
 	defer interrupt(nil)

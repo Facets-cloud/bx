@@ -15,6 +15,11 @@ action as something the user did with their own hands.
 - Pass `-o json` when you parse output. Every command supports it.
 - Never prompts. Exit codes: 0 ok, 1 user error (bad tab ID, unknown
   profile), 2 bad flags, 3 browser failed or unreachable, 4 permission.
+- A failed command says whether it can run again (`retry` in a JSON error;
+  over MCP, in the message). `safe`: it did nothing on the
+  page, or doing it again ends the same way; fix the cause and run it again.
+  `check`: it may have clicked, typed or submitted before it failed; look
+  at the page (`bx snapshot`) before you repeat it, so nothing happens twice.
 - Exit 4 needs the human: either the terminal app lacks Full Disk Access,
   or nobody clicked Allow in the browser. Tell the user which; don't retry in a loop.
 - References are exact: profile display name or folder name, and the full
@@ -33,7 +38,9 @@ action as something the user did with their own hands.
 - When a page asks for something you don't have, such as an address, a tax
   ID, a phone number, a sign-in or a code, stop and ask the user for it.
   Never make up their details. Once they give them, fill them in and go on:
-  giving them is their go-ahead for that form.
+  giving them is their go-ahead for that form. From the shell, send a
+  password or other secret with `--stdin`, never as an argument, where
+  other programs can read it.
 - `bx close tab` needs `--yes`. Close only tabs you opened.
 
 ## Commands
@@ -57,6 +64,8 @@ bx hover <tab> <el>
 bx drag <tab> <from-el> <to-el>
 bx fill <tab> <el> <value> [<el> <value> ...]
 bx type <tab> <text> [--into <el>] [--submit Enter]  # key by key
+printf '%s' "$secret" | bx fill <tab> <el> --stdin  # a password: out of the command line
+                                          # and the log (type takes --stdin too)
 bx key <tab> <key>                        # Enter, Escape, Tab, ArrowDown, Meta+a
 bx batch <tab> '<json steps>' | --file <f> # several actions in one call
 bx start "<title>" [--mode watch] [--pace human] [--typing keys]  # begin a task; the pointer shows the title
@@ -126,7 +135,9 @@ the browser, are where most of a task's time goes. So understand the page
 once, then send the plan as one call:
 
 - `bx batch <tab> '[...]'` runs steps in order and stops at the first
-  failure, reporting `done` (how many ran), `failed` and `error`. Steps:
+  failure, reporting `done` (how many ran), `failed`, `error` and `retry`
+  (`safe`: the whole batch can run again; `check`: steps that ran may have
+  acted, so continue from the failed step instead). Steps:
   `{"action":"click","element":"e12"}`, `{"action":"fill","element":"e4","value":"x"}`,
   `{"action":"type","text":"x","submit":"Enter"}`, `{"action":"key","key":"Tab"}`,
   `{"action":"goto","url":"..."}`, `{"action":"wait","text":"Saved"}`,

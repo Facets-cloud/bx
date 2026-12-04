@@ -80,7 +80,9 @@ func (s *server) audit(req Request, title string, res any, err error, took time.
 		return
 	}
 	e := Entry{T: time.Now().Add(-took), Session: a["session"], Harness: a["harness"], HSess: a["harness_session"], Project: a["project"], Title: title, Browser: s.b.Name,
-		Tab: a["tab"], Op: req.Op, Target: describe(req.Op, a, values == "full", req.names), MS: took.Milliseconds()}
+		// A value piped in with --stdin is a secret: logged by length only,
+		// even with log.values full.
+		Tab: a["tab"], Op: req.Op, Target: describe(req.Op, a, values == "full" && a["secret"] != "true", req.names), MS: took.Milliseconds()}
 	if err != nil {
 		e.Error = errorResponse(err).Error
 	}

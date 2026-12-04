@@ -209,8 +209,16 @@ func checkArgs(t mcpTool, args map[string]any) error {
 		strings.Join(unknown, ", "), strings.Join(slices.Sorted(maps.Keys(props)), ", "))
 }
 
+// toolError reports err, and whether the call can be made again as it is
+// (see exit.RetryOf), so the agent doesn't click or type twice.
 func toolError(err error) map[string]any {
 	msg := fmt.Sprintf("%v (exit code %d)", err, exit.CodeOf(err))
+	switch exit.RetryOf(err) {
+	case exit.RetrySafe:
+		msg = fmt.Sprintf("%v (exit code %d; safe to retry)", err, exit.CodeOf(err))
+	case exit.RetryCheck:
+		msg = fmt.Sprintf("%v (exit code %d; it may have acted on the page before it failed: look at the page before retrying)", err, exit.CodeOf(err))
+	}
 	return map[string]any{"isError": true, "content": []any{map[string]any{"type": "text", "text": msg}}}
 }
 
