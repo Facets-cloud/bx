@@ -420,7 +420,7 @@ func setupTools() []mcpTool {
 		cliTool("setup", "Turn the browser's remote-debugging switch on (or off with off=true). The user must quit the browser first; bx then starts it. Ask the user before running it.",
 			cmdSetup, map[string]any{"off": boolean("Turn it off instead.")}),
 		cliTool("launch", "Start a separate agent browser with its own profile folder: no setup and no Allow prompt, but its own logins. Then pass browser=<name>-agent. Ask the user first.",
-			cmdLaunch, nil),
+			cmdLaunch, map[string]any{"headless": boolean("Start it with no window.")}),
 	}
 }
 

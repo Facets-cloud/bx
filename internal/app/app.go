@@ -19,8 +19,9 @@ const usage = `bx — drive your running Chromium browser, one profile at a time
 Setup:
   bx setup [--off]                  turn remote debugging on (or off) in the browser;
                                     quit the browser first
-  bx launch                         start a separate agent browser: no setup, no Allow
-                                    prompts, its own logins (then use --browser <name>-agent)
+  bx launch [--headless]            start a separate agent browser: no setup, no Allow
+                                    prompts, its own logins (then use --browser <name>-agent);
+                                    --headless runs it with no window
   bx mcp                            run as an MCP server on stdio (for Claude Desktop, Cursor)
   bx mcp install                    add bx to Claude Desktop's and Cursor's MCP config
   bx list browsers                  each supported browser: installed, running, debugging on

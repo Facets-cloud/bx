@@ -22,7 +22,7 @@ var valueFlags = map[string]string{
 var boolFlags = map[string]string{
 	"-q": "quiet", "--quiet": "quiet",
 	"--yes": "yes", "--full": "full", "--double": "double", "--gone": "gone", "--check": "check", "--off": "off",
-	"--errors": "errors", "--reset": "reset", "--reload": "reload", "--interactive": "interactive", "--remove": "remove",
+	"--errors": "errors", "--reset": "reset", "--reload": "reload", "--interactive": "interactive", "--remove": "remove", "--headless": "headless",
 	"-h": "help", "--help": "help",
 }
 

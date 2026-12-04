@@ -74,15 +74,21 @@ func cmdLaunch(e env) error {
 		}
 	}
 	was := b.Running()
-	if err := b.LaunchAgent(); err != nil {
+	headless := e.a.has("headless")
+	if err := b.LaunchAgent(headless); err != nil {
 		return err
 	}
 	switch {
 	case e.o.quiet:
 	case e.o.json:
-		e.o.printJSON(map[string]any{"browser": b.Name, "data_dir": b.Dir(), "already_running": was})
+		e.o.printJSON(map[string]any{"browser": b.Name, "data_dir": b.Dir(), "already_running": was, "headless": headless && !was})
 	default:
 		fmt.Fprintf(e.o.w, "%s is running (its own profile folder: %s)\n", b.Label, b.Dir())
+		if was && headless {
+			fmt.Fprintf(e.o.w, "It was already running, so --headless changed nothing: bx stop --browser %s, then launch again.\n", b.Name)
+		} else if headless {
+			fmt.Fprintln(e.o.w, "It runs headless: no window, so screenshot to see it.")
+		}
 		fmt.Fprintf(e.o.w, "Drive it with --browser %s, or export BX_BROWSER=%s.\n", b.Name, b.Name)
 		fmt.Fprintln(e.o.w, "It never asks to Allow, so any program on this Mac can drive it. Log in there only to what agents need.")
 	}

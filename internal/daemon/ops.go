@@ -81,7 +81,15 @@ func (s *server) contextFor(dir string) (cdp.BrowserContextID, target.ID, error)
 	s.mu.Unlock()
 
 	nonce := newNonce()
-	if err := s.b.LaunchProbe(dir, nonce); err != nil {
+	if s.b.Agent {
+		// An agent browser has one profile, in the default context, so
+		// open the probe over CDP: a headless one takes no URL from a
+		// second launch (it exits on the profile lock).
+		if _, err := chromedp.CallBrowser(s.ctx, target.CreateTarget,
+			target.CreateTargetParams{URL: browser.ProbeURL(nonce)}); err != nil {
+			return "", "", upstream("open probe tab", err)
+		}
+	} else if err := s.b.LaunchProbe(dir, nonce); err != nil {
 		return "", "", err
 	}
 	probe, err := s.waitFor(func(t *target.Info) bool { return strings.Contains(t.URL, browser.ProbeMarker+nonce) })

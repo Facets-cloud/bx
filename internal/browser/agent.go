@@ -159,7 +159,9 @@ func (b Browser) Start() error {
 
 // LaunchAgent starts the agent instance, detached, with debugging on an
 // OS-chosen local port, and waits until its DevToolsActivePort appears.
-func (b Browser) LaunchAgent() error {
+// headless starts it with no window. An instance already running is left
+// as it is, headless or not.
+func (b Browser) LaunchAgent(headless bool) error {
 	if !b.Agent {
 		return exit.New(exit.Validation, "%s is not an agent browser", b.Name)
 	}
@@ -170,8 +172,12 @@ func (b Browser) LaunchAgent() error {
 		return err
 	}
 	_ = os.Remove(filepath.Join(b.Dir(), "DevToolsActivePort"))
-	cmd := exec.Command(b.App, "--user-data-dir="+b.Dir(), "--remote-debugging-port=0",
-		"--no-first-run", "--no-default-browser-check")
+	args := []string{"--user-data-dir=" + b.Dir(), "--remote-debugging-port=0",
+		"--no-first-run", "--no-default-browser-check"}
+	if headless {
+		args = append(args, "--headless=new") // every supported browser is Chromium
+	}
+	cmd := exec.Command(b.App, args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
 		return exit.New(exit.Upstream, "launch %s: %v", b.Label, err)
