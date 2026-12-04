@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/Facets-cloud/bx/internal/browser"
+	"github.com/Facets-cloud/bx/internal/daemon"
 	"github.com/Facets-cloud/bx/internal/exit"
 )
 
@@ -75,8 +76,10 @@ func cmdLaunch(e env) error {
 	}
 	was := b.Running()
 	headless := e.a.has("headless")
-	if err := b.LaunchAgent(headless); err != nil {
-		return err
+	if !was {
+		if err := daemon.Launch(b.Name, headless); err != nil {
+			return err
+		}
 	}
 	switch {
 	case e.o.quiet:
@@ -90,7 +93,7 @@ func cmdLaunch(e env) error {
 			fmt.Fprintln(e.o.w, "It runs headless: no window, so screenshot to see it.")
 		}
 		fmt.Fprintf(e.o.w, "Drive it with --browser %s, or export BX_BROWSER=%s.\n", b.Name, b.Name)
-		fmt.Fprintln(e.o.w, "It never asks to Allow, so any program on this Mac can drive it. Log in there only to what agents need.")
+		fmt.Fprintln(e.o.w, "It never asks to Allow. Its DevTools run on a private pipe, not a port, so only bx (through its owner-only socket) can drive it.")
 	}
 	return nil
 }

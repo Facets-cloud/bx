@@ -183,8 +183,11 @@ func joinNames() string { return strings.Join(browser.Names(), ", ") }
 
 // commands maps "verb" or "verb noun" to a handler.
 var commands = map[string]func(e env) error{
-	"version":       func(e env) error { fmt.Fprintln(e.o.w, Version); return nil },
-	"__daemon":      func(e env) error { os.Exit(daemon.Serve(e.b.Name)); return nil },
+	"version": func(e env) error { fmt.Fprintln(e.o.w, Version); return nil },
+	"__daemon": func(e env) error {
+		os.Exit(daemon.Serve(e.b.Name, e.a.has("launch"), e.a.has("headless")))
+		return nil
+	},
 	"doctor":        cmdDoctor,
 	"skill install": cmdSkillInstall,
 	"skill update":  cmdSkillInstall,

@@ -157,40 +157,50 @@ func (b Browser) Start() error {
 	return nil
 }
 
-// LaunchAgent starts the agent instance, detached, with debugging on an
-// OS-chosen local port, and waits until its DevToolsActivePort appears.
-// headless starts it with no window. An instance already running is left
-// as it is, headless or not.
-func (b Browser) LaunchAgent(headless bool) error {
+// StartAgent starts the agent instance with DevTools on a pipe instead of
+// a TCP port: it gets fds 3 and 4, and only the caller holds the other ends,
+// so no other program on the Mac can connect to it. Chromium quits when the
+// pipe closes, so the browser lives as long as the caller (the daemon).
+// headless starts it with no window. It returns the process and the ends
+// to read events from and write commands to.
+func (b Browser) StartAgent(headless bool) (*exec.Cmd, *os.File, *os.File, error) {
 	if !b.Agent {
-		return exit.New(exit.Validation, "%s is not an agent browser", b.Name)
+		return nil, nil, nil, exit.New(exit.Validation, "%s is not an agent browser", b.Name)
 	}
 	if b.Running() {
-		return nil
+		return nil, nil, nil, exit.New(exit.User, "%s is already running: bx stop --browser %s, then launch again", b.Label, b.Name)
 	}
 	if err := os.MkdirAll(b.Dir(), 0o700); err != nil {
-		return err
+		return nil, nil, nil, err
 	}
-	_ = os.Remove(filepath.Join(b.Dir(), "DevToolsActivePort"))
-	args := []string{"--user-data-dir=" + b.Dir(), "--remote-debugging-port=0",
+	childR, parentW, err := os.Pipe() // commands: bx -> browser fd 3
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	parentR, childW, err := os.Pipe() // events: browser fd 4 -> bx
+	if err != nil {
+		childR.Close()
+		parentW.Close()
+		return nil, nil, nil, err
+	}
+	args := []string{"--user-data-dir=" + b.Dir(), "--remote-debugging-pipe",
 		"--no-first-run", "--no-default-browser-check"}
 	if headless {
 		args = append(args, "--headless=new") // every supported browser is Chromium
 	}
 	cmd := exec.Command(b.App, args...)
+	cmd.ExtraFiles = []*os.File{childR, childW} // become fds 3 and 4
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := cmd.Start(); err != nil {
-		return exit.New(exit.Upstream, "launch %s: %v", b.Label, err)
+	err = cmd.Start()
+	childR.Close()
+	childW.Close()
+	if err != nil {
+		parentR.Close()
+		parentW.Close()
+		return nil, nil, nil, exit.New(exit.Upstream, "launch %s: %v", b.Label, err)
 	}
 	_ = os.WriteFile(b.pidFile(), []byte(strconv.Itoa(cmd.Process.Pid)), 0o600)
-	_ = cmd.Process.Release()
-	for i := 0; i < 100; i++ {
-		if _, err := os.Stat(filepath.Join(b.Dir(), "DevToolsActivePort")); err == nil {
-			return nil
-		}
-		time.Sleep(150 * time.Millisecond)
-	}
-	return exit.New(exit.Upstream, "%s started but opened no debugging port within 15s", b.Label)
+	return cmd, parentR, parentW, nil
 }
 
 func (b Browser) pidFile() string { return filepath.Join(b.Dir(), "bx-agent.pid") }

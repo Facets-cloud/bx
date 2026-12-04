@@ -48,13 +48,19 @@ type server struct {
 
 // Serve is the body of `bx __daemon`. It connects, reports the outcome on
 // stdout as one JSON line, then serves the socket until the browser goes
-// away or a stop request arrives.
-func Serve(browserName string) int {
+// away or a stop request arrives. With launch, it starts the agent browser
+// itself, over a pipe (headless: with no window), instead of connecting.
+func Serve(browserName string, launch, headless bool) int {
 	b, err := browser.Lookup(browserName)
 	if err != nil {
 		return reportStart(err)
 	}
-	ctx, err := connect(b)
+	var ctx context.Context
+	if launch {
+		ctx, err = launchPipe(b, headless)
+	} else {
+		ctx, err = connect(b)
+	}
 	if err != nil {
 		return reportStart(err)
 	}
@@ -106,6 +112,9 @@ func reportStart(err error) int {
 // connect opens the single WebSocket. The browser shows an Allow dialog and
 // the first call blocks until the user answers it.
 func connect(b browser.Browser) (context.Context, error) {
+	if b.Agent && !b.Running() {
+		return nil, exit.New(exit.User, "%s is not running: start it with bx launch --browser %s", b.Label, b.Name)
+	}
 	ws, err := b.WSURL()
 	if err != nil {
 		return nil, err
@@ -129,6 +138,43 @@ func connect(b browser.Browser) (context.Context, error) {
 		return nil, exit.New(exit.Permission, "nobody clicked Allow in %s within %s", b.Label, connectWait)
 	}
 }
+
+// launchPipe starts the agent browser with DevTools on a pipe that only
+// this daemon holds, and checks that it answers.
+func launchPipe(b browser.Browser, headless bool) (context.Context, error) {
+	cmd, r, w, err := b.StartAgent(headless)
+	if err != nil {
+		return nil, err
+	}
+	go func() { _ = cmd.Wait() }() // reap it when it quits
+	alloc, _ := chromedp.NewAllocatorContext(context.Background(), pipeAllocator{chromedp.NewPipeConn(r, w)})
+	ctx, _ := chromedp.NewContext(alloc)
+	errc := make(chan error, 1)
+	go func() {
+		_, err := chromedp.Targets(ctx)
+		errc <- err
+	}()
+	select {
+	case err := <-errc:
+		if err != nil {
+			_ = cmd.Process.Kill()
+			return nil, exit.New(exit.Upstream, "%s started but did not answer on its pipe: %v", b.Label, err)
+		}
+		return ctx, nil
+	case <-time.After(30 * time.Second):
+		_ = cmd.Process.Kill()
+		return nil, exit.New(exit.Upstream, "%s started but did not answer on its pipe within 30s", b.Label)
+	}
+}
+
+// pipeAllocator hands chromedp a browser on an open pipe transport.
+type pipeAllocator struct{ tr chromedp.Transport }
+
+func (a pipeAllocator) Allocate(ctx context.Context, opts ...chromedp.BrowserOption) (*chromedp.Browser, error) {
+	return chromedp.NewBrowserTransport(ctx, a.tr, opts...)
+}
+
+func (pipeAllocator) Wait() {}
 
 func connectError(b browser.Browser, err error) error {
 	if errors.Is(err, context.DeadlineExceeded) {

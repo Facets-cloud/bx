@@ -23,6 +23,7 @@ import (
 	"syscall"
 	"time"
 
+	browserpkg "github.com/Facets-cloud/bx/internal/browser"
 	"github.com/Facets-cloud/bx/internal/exit"
 )
 
@@ -104,7 +105,7 @@ func Call(browser string, req Request, out any, start bool) error {
 		if !start {
 			return exit.New(exit.User, "no bx daemon is running for %s", browser)
 		}
-		if conn, err = startAndDial(browser, sock, lock, log); err != nil {
+		if conn, err = startAndDial(browser, sock, lock, log, nil); err != nil {
 			return err
 		}
 	}
@@ -130,6 +131,24 @@ func Call(browser string, req Request, out any, start bool) error {
 	return nil
 }
 
+// Launch starts the daemon of an agent browser and has it start the browser
+// over a pipe, headless or not. A daemon already running is left as it is.
+func Launch(browser string, headless bool) error {
+	sock, lock, log, err := paths(browser)
+	if err != nil {
+		return err
+	}
+	extra := []string{"--launch"}
+	if headless {
+		extra = append(extra, "--headless")
+	}
+	conn, err := startAndDial(browser, sock, lock, log, extra)
+	if err != nil {
+		return err
+	}
+	return conn.Close()
+}
+
 // Running reports whether a daemon answers on the browser's socket.
 func Running(browser string) bool {
 	sock, _, _, err := paths(browser)
@@ -146,7 +165,7 @@ func Running(browser string) bool {
 
 // startAndDial starts a daemon under an exclusive lock, so two commands
 // that start at once do not start two daemons (and two Allow prompts).
-func startAndDial(browser, sock, lock, log string) (net.Conn, error) {
+func startAndDial(browser, sock, lock, log string, extra []string) (net.Conn, error) {
 	lf, err := os.OpenFile(lock, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err
@@ -161,7 +180,7 @@ func startAndDial(browser, sock, lock, log string) (net.Conn, error) {
 	if conn, err := net.Dial("unix", sock); err == nil {
 		return conn, nil
 	}
-	if err := spawn(browser, log); err != nil {
+	if err := spawn(browser, log, extra); err != nil {
 		return nil, err
 	}
 	conn, err := net.Dial("unix", sock)
@@ -173,7 +192,7 @@ func startAndDial(browser, sock, lock, log string) (net.Conn, error) {
 
 // spawn runs `bx __daemon` detached and waits for its one-line handshake on
 // stdout: {} once connected and listening, or an error with a code.
-func spawn(browser, log string) error {
+func spawn(browser, log string, extra []string) error {
 	self, err := os.Executable()
 	if err != nil {
 		return err
@@ -184,7 +203,7 @@ func spawn(browser, log string) error {
 	}
 	defer logf.Close()
 
-	cmd := exec.Command(self, "__daemon", "--browser", browser)
+	cmd := exec.Command(self, append([]string{"__daemon", "--browser", browser}, extra...)...)
 	cmd.Stderr = logf
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	stdout, err := cmd.StdoutPipe()
@@ -329,7 +348,9 @@ var checkedVersion sync.Map
 // Allow click in the browser. It checks once per process, and never for a
 // development build.
 func replaceOlder(browser, sock string) {
-	if Version == "dev" {
+	// An agent browser quits with its daemon (its DevTools pipe closes),
+	// so never replace that daemon behind the user's back.
+	if Version == "dev" || strings.HasSuffix(browser, browserpkg.AgentSuffix) {
 		return
 	}
 	if _, done := checkedVersion.LoadOrStore(browser, true); done {
