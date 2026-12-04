@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"strconv"
 	"strings"
@@ -73,23 +74,83 @@ func cmdDrag(e env) error {
 }
 
 func cmdFill(e env) error {
-	usage := "bx fill <tab> <element> <value> [<element> <value> ...]"
-	if len(e.pos) < 3 || len(e.pos)%2 != 1 {
-		return exit.New(exit.Validation, "usage: %s", usage)
-	}
+	usage := "bx fill <tab> <element> <value> [<element> <value> ...] | bx fill <tab> <element> --stdin"
+	args := map[string]string{}
 	var pairs [][2]string
-	for i := 1; i < len(e.pos); i += 2 {
-		pairs = append(pairs, [2]string{e.pos[i], e.pos[i+1]})
+	if e.a.has("stdin") {
+		if len(e.pos) != 2 {
+			return exit.New(exit.Validation, "usage: %s (with --stdin, one element and no value)", usage)
+		}
+		v, err := stdinValue(os.Stdin)
+		if err != nil {
+			return err
+		}
+		pairs, args["secret"] = [][2]string{{e.pos[1], v}}, "true"
+	} else {
+		if len(e.pos) < 3 || len(e.pos)%2 != 1 {
+			return exit.New(exit.Validation, "usage: %s", usage)
+		}
+		for i := 1; i < len(e.pos); i += 2 {
+			pairs = append(pairs, [2]string{e.pos[i], e.pos[i+1]})
+		}
 	}
 	b, _ := json.Marshal(pairs)
-	return actCall(e, "fill", map[string]string{"tab": e.pos[0], "pairs": string(b)}, fmt.Sprintf("filled %d field(s)", len(pairs)))
+	args["tab"], args["pairs"] = e.pos[0], string(b)
+	return actCall(e, "fill", args, fmt.Sprintf("filled %d field(s)", len(pairs)))
 }
 
 func cmdType(e env) error {
-	if err := need(e.pos, 2, "bx type <tab> <text> [--into <el>] [--submit <key>]"); err != nil {
-		return err
+	usage := "bx type <tab> <text> [--into <el>] [--submit <key>] | bx type <tab> --stdin [--into <el>] [--submit <key>]"
+	args := map[string]string{"selector": e.a.flags["into"], "submit": e.a.flags["submit"]}
+	if e.a.has("stdin") {
+		if len(e.pos) == 2 {
+			return exit.New(exit.Validation, "give the text as an argument or with --stdin, not both")
+		}
+		if err := need(e.pos, 1, usage); err != nil {
+			return err
+		}
+		text, err := stdinValue(os.Stdin)
+		if err != nil {
+			return err
+		}
+		args["text"], args["secret"] = text, "true"
+	} else {
+		if err := need(e.pos, 2, usage); err != nil {
+			return err
+		}
+		args["text"] = e.pos[1]
 	}
-	return actCall(e, "type", map[string]string{"tab": e.pos[0], "selector": e.a.flags["into"], "text": e.pos[1], "submit": e.a.flags["submit"]}, "typed")
+	args["tab"] = e.pos[0]
+	return actCall(e, "type", args, "typed")
+}
+
+// maxStdin bounds a value read with --stdin.
+const maxStdin = 1 << 20
+
+// stdinValue reads the value of --stdin from f. Piped in, a password stays
+// out of the command line, where other programs can read it (ps). One
+// final newline, as echo and <<< add, is dropped; to end with a newline,
+// send two.
+func stdinValue(f *os.File) (string, error) {
+	if isTerminal(f) {
+		return "", exit.New(exit.Validation, `--stdin reads the value from a pipe, such as: printf '%%s' "$PASSWORD" | bx fill <tab> <element> --stdin`)
+	}
+	// Room for a final \r\n past the limit, which isn't part of the value.
+	b, err := io.ReadAll(io.LimitReader(f, maxStdin+3))
+	if err != nil {
+		return "", exit.New(exit.User, "read stdin: %v", err)
+	}
+	s := string(b)
+	if strings.HasSuffix(s, "\n") {
+		s = strings.TrimSuffix(strings.TrimSuffix(s, "\n"), "\r")
+	}
+	if len(s) > maxStdin {
+		return "", exit.New(exit.Validation, "the value on stdin is over 1 MiB")
+	}
+	if s == "" {
+		return "", exit.New(exit.Validation, "--stdin got no value: nothing was piped in (an unset variable?)")
+	}
+	return s, nil
 }
 
 func cmdKey(e env) error {
@@ -342,7 +403,11 @@ func cmdBatch(e env) error {
 	}
 	e.o.printJSON(res)
 	if res.Failed != nil {
-		return exit.New(exit.User, "step %d failed: %s", *res.Failed+1, res.Error)
+		retry := res.Retry
+		if retry == "" { // a daemon from before retry
+			retry = exit.RetryCheck
+		}
+		return &exit.Error{Code: exit.User, Msg: fmt.Sprintf("step %d failed: %s", *res.Failed+1, res.Error), Retry: retry}
 	}
 	return nil
 }

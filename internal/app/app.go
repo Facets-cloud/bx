@@ -72,6 +72,9 @@ Act (each waits for the page to settle and reports navigation, new tabs, dialogs
   bx drag <tab> <from-el> <to-el>
   bx fill <tab> <el> <value> [<el> <value> ...]   text, select, checkbox (true|false)
   bx type <tab> <text> [--into <el>] [--submit <key>]  key by key, into <el> or what has focus
+      --stdin                                     fill and type: the value from stdin instead,
+                                                  for a password: it stays out of the command
+                                                  line and the log (one final newline dropped)
   bx key <tab> <key>                              Enter, Escape, Control+A, Meta+Shift+R
   bx batch <tab> '<json steps>' | --file <f>      several actions in one call, such as
                                                   [{"action":"fill","element":"e3","value":"hi"},
@@ -134,6 +137,11 @@ Global flags:
 
 Exit codes: 0 success, 1 user error, 2 validation, 3 browser/upstream,
 4 permission (Full Disk Access missing or Allow refused).
+
+Errors say whether the command can run again as it is ("retry" in JSON):
+safe means it did nothing on the page, or doing it again ends the same way;
+check means it may have acted (clicked, typed) before it failed: look at
+the page before running it again.
 `
 
 // env is what every command gets: parsed args, output, and the browser.

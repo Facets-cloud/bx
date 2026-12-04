@@ -146,13 +146,13 @@ func (s *server) open(profileRef, rawURL string, background bool, timeout time.D
 	}
 	p, err := s.resolveProfile(profileRef)
 	if err != nil {
-		return Tab{}, err
+		return Tab{}, unsent(err)
 	}
 	s.launchMu.Lock()
 	defer s.launchMu.Unlock()
-	ctxID, probe, err := s.contextFor(p.Dir)
+	ctxID, probe, err := s.contextFor(p.Dir) // at most bx's own probe tab opens
 	if err != nil {
-		return Tab{}, err
+		return Tab{}, unsent(err)
 	}
 	// Close the probe only after the new tab exists: closing a profile's
 	// last tab closes its window, and the profile then gets a new context.
@@ -354,7 +354,7 @@ func (s *server) cdp(tab, method, params string, timeout time.Duration) (json.Ra
 	}
 	sess, err := s.session(tab)
 	if err != nil {
-		return nil, err
+		return nil, unsent(err)
 	}
 	ctx, cancel := context.WithTimeout(sess.ctx, timeout)
 	defer cancel()
