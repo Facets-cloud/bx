@@ -112,9 +112,10 @@ Session (one agent's task: the on-page pointer shows its title between calls):
                                     the agent finished its browser work: the on-page
                                     pointer shows Done and the summary, then goes away,
                                     and the tabs the task opened close (not ones opened
-                                    with --keep, nor any with --keep-tabs or
-                                    bx config set tabs keep). A new bx start title
-                                    without done ends the old task the same way
+                                    with --keep, nor any with --keep-tabs, bx config
+                                    set tabs keep, watch mode, a task renamed by a new
+                                    bx start title, or without bx start outside an
+                                    agent app): done lists the ones it kept
   bx history [<session>|current|previous] [--limit <n>]
                                     what bx did: recent sessions, or one session
                                     from start to end (tasks, pages, actions)

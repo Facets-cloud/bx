@@ -165,8 +165,8 @@ func (s *server) handle(conn net.Conn) {
 	req.names = s.refNames(req.Args["tab"])
 	data, err := s.dispatch(req)
 	took := time.Since(began)
-	if title == "" {
-		title = s.taskTitle(req.Args["session"]) // set by this request (start)
+	if title == "" || req.Op == "start" {
+		title = s.taskTitle(req.Args["session"]) // set by this request
 	}
 	if err == nil {
 		resp.Data, err = json.Marshal(data)
@@ -215,7 +215,7 @@ func (s *server) dispatch(req Request) (any, error) {
 	case "start":
 		return s.start(a)
 	case "done":
-		return s.finish(a["session"], a["summary"], a["tabs"], a["keep_tabs"] == "true")
+		return s.finish(a)
 	case "record-start":
 		return s.recordStart(a["dir"], a["blur"])
 	case "record-stop":

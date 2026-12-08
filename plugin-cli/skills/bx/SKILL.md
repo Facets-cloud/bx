@@ -181,8 +181,13 @@ the ones it closed. To leave a tab open for the user (a page they should
 look at, a draft to review), open it with `bx open <url> --keep` (MCP:
 `open` with `keep`), or keep them all with `bx done --keep-tabs` (MCP:
 `done` with `keep_tabs`) when the user wants to see the results. Tabs
-that were open before the task are never closed. Starting a task with a
-new title without `done` ends the old one the same way.
+that were open before the task are never closed. `done` keeps every tab,
+and lists it under `opened_tabs`, in watch mode (the user asked to see
+them), after `start` with a new title before `done` (bx can't tell a
+reworded title from a subagent's task in the same conversation, so to
+change settings call `start` again with the same title), and from a
+plain terminal unless the tab was opened after `bx start`. Close the ones
+you opened that the user doesn't need with `close_tab`.
 
 When the user asks what bx did ("what did you do in my last session?",
 "which pages did you open yesterday?"), read the log instead of guessing:

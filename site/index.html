@@ -405,7 +405,7 @@ docker exec -it api sh</pre>
           <tr><td><code>mode</code></td><td><code>fast</code> (default) leaves the browser where it is; <code>watch</code> brings it to the front.</td></tr>
           <tr><td><code>pace</code></td><td><code>full</code> (default) or <code>human</code>, in either mode.</td></tr>
           <tr><td><code>typing</code></td><td><code>paste</code> (default) puts text in at once, as a paste does. <code>keys</code> types key by key, for the rare site that reacts only to key presses.</td></tr>
-          <tr><td><code>tabs</code></td><td><code>close</code> (default) closes the tabs a task opened when it's done, except ones the agent kept; <code>keep</code> leaves them open.</td></tr>
+          <tr><td><code>tabs</code></td><td><code>close</code> (default) closes the tabs a task opened when it's done, except ones the agent kept or the user is watching; <code>keep</code> leaves them open.</td></tr>
         </table>
         <p>Change a default with <code>bx config set mode watch</code>, or ask your agent to. The CLI and every MCP app read the same settings. <code>BX_MODE</code>, <code>BX_PACE</code>, <code>BX_TYPING</code> and <code>BX_TABS</code> override them for one process, and what an agent asks for in <code>start</code> wins for its task.</p>
       </div>
