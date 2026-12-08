@@ -269,6 +269,7 @@ bx list profiles
 id=$(bx open https://example.com --profile Work -o json | jq -r .id)
 bx snapshot "$id" --interactive        # e12 button "Save"
 bx fill "$id" e4 'hello' e7 Green e9 true
+printf '%s' "$PW" | bx fill "$id" e5 --stdin   # a secret: not in the command line or the log
 bx click "$id" 'button "Save"'         # reports navigation, new tabs, dialogs, changes
 bx batch "$id" --file steps.json       # many steps in one call
 bx eval "$id" '() => document.title'
@@ -277,7 +278,10 @@ bx screenshot "$id" --out page.png
 
 Every command takes `-o json`, never prompts, and exits 0 (ok), 1 (user
 error), 2 (bad flags), 3 (browser failed) or 4 (permission). `bx --help`
-lists them all.
+lists them all. An error also says whether the command can run again as it
+is: `"retry": "safe"` when it did nothing on the page (or doing it again
+ends the same way), `"retry": "check"` when it may have clicked or typed
+before it failed, so the agent looks at the page before repeating it.
 
 `bx update` installs the latest release after checking its SHA-256 against
 `checksums.txt`, and reinstalls the skill; `bx update --check` only

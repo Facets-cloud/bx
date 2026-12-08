@@ -20,11 +20,12 @@ import (
 	"github.com/Facets-cloud/bx/internal/exit"
 )
 
-// actOn locks tab id, runs fn as an action, and reports the result.
+// actOn locks tab id, runs fn as an action, and reports the result. fn
+// marks with unsent the errors it meets before it sends the page anything.
 func (s *server) actOn(id string, timeout time.Duration, fn func(ctx context.Context, sess *tabSession) error) (ActResult, error) {
 	sess, err := s.lockSession(id)
 	if err != nil {
-		return ActResult{}, err
+		return ActResult{}, unsent(err)
 	}
 	defer sess.mu.Unlock()
 	return s.act(sess, timeout, func(ctx context.Context) error { return fn(ctx, sess) })
@@ -34,7 +35,12 @@ func (s *server) click(id, el string, double bool, timeout time.Duration) (ActRe
 	return s.actOn(id, timeout, func(ctx context.Context, sess *tabSession) error {
 		e, err := sess.element(ctx, el)
 		if err != nil {
-			return err
+			return unsent(err)
+		}
+		// Click waits for this too; waiting first tells a click that never
+		// happened from one that failed on the way.
+		if err := waitVisible(ctx, e); err != nil {
+			return unsent(tabErr(err, "click", el, timeout))
 		}
 		verb := "Click"
 		if double {
@@ -85,23 +91,26 @@ func (s *server) drag(id, from, to string, timeout time.Duration) (ActResult, er
 	return s.actOn(id, timeout, func(ctx context.Context, sess *tabSession) error {
 		ef, err := sess.element(ctx, from)
 		if err != nil {
-			return err
+			return unsent(err)
 		}
 		et, err := sess.element(ctx, to)
 		if err != nil {
-			return err
+			return unsent(err)
 		}
 		if targetOf(ef) != targetOf(et) {
-			return exit.New(exit.User, "%s and %s are in different frames of the page: bx can only drag within one", from, to)
+			return unsent(exit.New(exit.User, "%s and %s are in different frames of the page: bx can only drag within one", from, to))
 		}
 		sess.indicateEl(ctx, "Drag", ef)
+		// center scrolls the element into view and measures it. Unlike the
+		// batch scroll step, which scrolls to the end (and on an endless
+		// list loads more each time), doing it again ends the same way.
 		x1, y1, err := center(ctx, ef, timeout)
 		if err != nil {
-			return err
+			return unsent(err)
 		}
 		x2, y2, err := center(ctx, et, timeout)
 		if err != nil {
-			return err
+			return unsent(err)
 		}
 		var ox, oy float64 // the frame's offset, for the pointer on the tab's page
 		if ef.fr != nil && ef.fr.f != nil {
@@ -139,6 +148,18 @@ func waitVisible(ctx context.Context, e elem) error {
 		return waitShown(ctx, e)
 	}
 	_, err := chromedp.Run(ctx, chromedp.WaitVisible(e.q()))
+	return err
+}
+
+// waitPresent waits until the element is on the page, shown or not: a CSS
+// selector can name one that isn't there yet. One in a frame was found
+// already. Focus and SetUploadFiles wait the same way; waiting first tells
+// an action that never started from one that failed on the way.
+func waitPresent(ctx context.Context, e elem) error {
+	if e.fr != nil {
+		return nil
+	}
+	_, err := chromedp.Run(ctx, chromedp.WaitReady(e.q()))
 	return err
 }
 
@@ -192,8 +213,11 @@ func (s *server) fill(id string, pairs [][2]string, timeout time.Duration) (ActR
 		return ActResult{}, exit.New(exit.Validation, "fill needs an element and a value")
 	}
 	return s.actOn(id, timeout, func(ctx context.Context, sess *tabSession) error {
-		for _, p := range pairs {
+		for i, p := range pairs {
 			if err := fillOne(ctx, sess, p[0], p[1], timeout); err != nil {
+				if i > 0 { // the fields before it were filled
+					return acted(err)
+				}
 				return err
 			}
 		}
@@ -201,19 +225,22 @@ func (s *server) fill(id string, pairs [][2]string, timeout time.Duration) (ActR
 	})
 }
 
+// fillOne marks with unsent the errors it meets before it changes the
+// field: once it clicks in, types or sets a value, the field may have
+// reacted (a select that saves itself on change).
 func fillOne(ctx context.Context, sess *tabSession, el, value string, timeout time.Duration) error {
 	e, err := sess.element(ctx, el)
 	if err != nil {
-		return err
+		return unsent(err)
 	}
 	if err := waitVisible(ctx, e); err != nil {
-		return tabErr(err, "fill", el, timeout)
+		return unsent(tabErr(err, "fill", el, timeout))
 	}
 	sess.indicateEl(ctx, "Fill", e)
 	q := e.js
 	kind, err := evalEl[string](ctx, e, fmt.Sprintf(fieldKindJS, q))
 	if err != nil {
-		return upstream("fill "+el, err)
+		return unsent(upstream("fill "+el, err))
 	}
 	switch kind {
 	case "select":
@@ -223,8 +250,8 @@ func fillOne(ctx context.Context, sess *tabSession, el, value string, timeout ti
 		if err != nil {
 			return upstream("fill "+el, err)
 		}
-		if !ok {
-			return exit.New(exit.User, "%s has no option with value or text %q", el, value)
+		if !ok { // selectOptionJS changed nothing
+			return unsent(exit.New(exit.User, "%s has no option with value or text %q", el, value))
 		}
 		return nil
 	case "checkbox", "radio":
@@ -251,7 +278,7 @@ func setChecked(ctx context.Context, sess *tabSession, e elem, value string, tim
 	}
 	on, err := evalEl[bool](ctx, e, fmt.Sprintf(checkedJS, e.js))
 	if err != nil {
-		return upstream("fill "+el, err)
+		return unsent(upstream("fill "+el, err))
 	}
 	if on == want {
 		return nil
@@ -310,7 +337,10 @@ func (s *server) typeText(id, el, text, submit string, timeout time.Duration) (A
 		if el != "" {
 			e, err := sess.element(ctx, el)
 			if err != nil {
-				return err
+				return unsent(err)
+			}
+			if err := waitPresent(ctx, e); err != nil {
+				return unsent(tabErr(err, "type", el, timeout))
 			}
 			if err := sess.focusOrClick(ctx, e); err != nil {
 				return tabErr(err, "type", el, timeout)
@@ -359,14 +389,17 @@ func (s *server) upload(id, el string, files []string, timeout time.Duration) (A
 			_, err = os.Stat(p)
 		}
 		if err != nil {
-			return ActResult{}, exit.New(exit.User, "cannot read %s: %v", f, err)
+			return ActResult{}, unsent(exit.New(exit.User, "cannot read %s: %v", f, err))
 		}
 		abs[i] = p
 	}
 	return s.actOn(id, timeout, func(ctx context.Context, sess *tabSession) error {
 		e, err := sess.element(ctx, el)
 		if err != nil {
-			return err
+			return unsent(err)
+		}
+		if err := waitPresent(ctx, e); err != nil {
+			return unsent(tabErr(err, "upload", el, timeout))
 		}
 		sess.indicateEl(ctx, fmt.Sprintf("Attach %d file(s)", len(abs)), e)
 		if e.fr != nil {
@@ -383,11 +416,11 @@ func (s *server) upload(id, el string, files []string, timeout time.Duration) (A
 func (s *server) dialog(id string, accept bool, text string) (Dialog, error) {
 	sess, err := s.session(id)
 	if err != nil {
-		return Dialog{}, err
+		return Dialog{}, unsent(err)
 	}
 	d := sess.pendingDialog()
 	if d == nil {
-		return Dialog{}, exit.New(exit.User, "no dialog is open on tab %s", id)
+		return Dialog{}, unsent(exit.New(exit.User, "no dialog is open on tab %s", id))
 	}
 	ctx, cancel := context.WithTimeout(sess.ctx, 10*time.Second)
 	defer cancel()
@@ -441,11 +474,11 @@ func (s *server) eval(id, src, frameRef string, timeout time.Duration) (json.Raw
 	}
 	sess, err := s.lockSession(id)
 	if err != nil {
-		return nil, err
+		return nil, unsent(err)
 	}
 	defer sess.mu.Unlock()
 	if err := sess.errIfDialog(); err != nil {
-		return nil, err
+		return nil, unsent(err)
 	}
 	ctx, cancel := context.WithTimeout(sess.ctx, timeout)
 	defer cancel()
@@ -482,7 +515,7 @@ func evalResult(r *runtime.RemoteObject, ex *runtime.ExceptionDetails) (json.Raw
 func (sess *tabSession) evalInFrame(ctx context.Context, ref, src string) (json.RawMessage, error) {
 	k, ok := sess.refs.shows[ref]
 	if !ok || sess.loaderID(ctx) != sess.refLoader {
-		return nil, exit.New(exit.User, "%s is not an Iframe line in this tab's latest snapshot: run bx snapshot %s again", ref, sess.id)
+		return nil, unsent(exit.New(exit.User, "%s is not an Iframe line in this tab's latest snapshot: run bx snapshot %s again", ref, sess.id))
 	}
 	var d *doc
 	for _, c := range sess.docs(ctx) {
@@ -492,7 +525,7 @@ func (sess *tabSession) evalInFrame(ctx context.Context, ref, src string) (json.
 		}
 	}
 	if d == nil {
-		return nil, exit.New(exit.User, "the frame %s showed has gone: run bx snapshot %s again", ref, sess.id)
+		return nil, unsent(exit.New(exit.User, "the frame %s showed has gone: run bx snapshot %s again", ref, sess.id))
 	}
 	yes := true
 	if k.frame == "" { // a frame's own target: its main world is the default
@@ -507,7 +540,7 @@ func (sess *tabSession) evalInFrame(ctx context.Context, ref, src string) (json.
 	// document, and run the script there as a global eval would.
 	win, err := sess.frameWindow(ctx, *d)
 	if err != nil {
-		return nil, upstream("eval in "+ref, err)
+		return nil, unsent(upstream("eval in "+ref, err))
 	}
 	arg, _ := json.Marshal(src)
 	res, err := cdp.Call(ctx, d.t, runtime.CallFunctionOn, runtime.CallFunctionOnParams{
@@ -604,7 +637,7 @@ func historyStep(delta int64) chromedp.Action[chromedp.Void] {
 		}
 		i := res.CurrentIndex + delta
 		if i < 0 || i >= int64(len(res.Entries)) {
-			return exit.New(exit.User, "no page to go %s to in this tab's history", map[int64]string{-1: "back", 1: "forward"}[delta])
+			return unsent(exit.New(exit.User, "no page to go %s to in this tab's history", map[int64]string{-1: "back", 1: "forward"}[delta]))
 		}
 		if _, err := cdp.Call(ctx, t, page.NavigateToHistoryEntry, page.NavigateToHistoryEntryParams{EntryID: res.Entries[i].ID}); err != nil {
 			return err
@@ -657,7 +690,7 @@ func (s *server) scroll(id, el string, timeout time.Duration) (ActResult, error)
 		if el != "" {
 			var err error
 			if e, err = sess.element(ctx, el); err != nil {
-				return err
+				return unsent(err)
 			}
 			sess.indicateEl(ctx, "Scroll", e)
 		}

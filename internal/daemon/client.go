@@ -36,11 +36,13 @@ type Request struct {
 	names map[string]string
 }
 
-// Response is the daemon's answer. Code is an exit code when Error is set.
+// Response is the daemon's answer. Code is an exit code when Error is set,
+// and Retry says whether the request can run again as it is (see retryFor).
 type Response struct {
 	Data  json.RawMessage `json:"data,omitempty"`
 	Error string          `json:"error,omitempty"`
 	Code  int             `json:"code,omitempty"`
+	Retry string          `json:"retry,omitempty"`
 }
 
 // connectWait bounds how long a starting daemon may wait for the user to
@@ -94,7 +96,7 @@ func Call(browser string, req Request, out any, start bool) error {
 	}
 	sock, lock, log, err := paths(browser)
 	if err != nil {
-		return err
+		return unsent(err)
 	}
 	if start {
 		replaceOlder(browser, sock)
@@ -102,27 +104,35 @@ func Call(browser string, req Request, out any, start bool) error {
 	conn, err := net.Dial("unix", sock)
 	if err != nil {
 		if !start {
-			return exit.New(exit.User, "no bx daemon is running for %s", browser)
+			return unsent(exit.New(exit.User, "no bx daemon is running for %s", browser))
 		}
 		if conn, err = startAndDial(browser, sock, lock, log); err != nil {
-			return err
+			return unsent(err) // the browser was never reached, or nobody clicked Allow
 		}
 	}
 	defer conn.Close()
 	if err := json.NewEncoder(conn).Encode(req); err != nil {
-		return exit.New(exit.Upstream, "send to daemon: %v", err)
+		// The daemon reads one whole request before it acts.
+		return unsent(exit.New(exit.Upstream, "send to daemon: %v", err))
 	}
 	var resp Response
 	if err := json.NewDecoder(conn).Decode(&resp); err != nil {
-		return exit.New(exit.Upstream, "daemon closed the connection: %v (see %s)", err, log)
+		// The daemon had the request, so it may have acted on it.
+		e := exit.New(exit.Upstream, "daemon closed the connection: %v (see %s)", err, log)
+		e.Retry = retryFor(req.Op, req.Args, nil)
+		return e
 	}
 	if strings.HasPrefix(resp.Error, "unknown daemon op") {
 		// The running daemon is an older bx, kept alive across an upgrade
 		// so the browser does not ask to Allow again.
-		return exit.New(exit.User, "the running bx connection is older than this bx and lacks %q: run bx stop (the browser will ask to Allow once more)", req.Op)
+		return unsent(exit.New(exit.User, "the running bx connection is older than this bx and lacks %q: run bx stop (the browser will ask to Allow once more)", req.Op))
 	}
 	if resp.Error != "" {
-		return &exit.Error{Code: resp.Code, Msg: resp.Error}
+		e := &exit.Error{Code: resp.Code, Msg: resp.Error, Retry: resp.Retry}
+		if e.Retry == "" { // a daemon from before retry: judge by the op alone
+			e.Retry = retryFor(req.Op, req.Args, &exit.Error{Code: resp.Code})
+		}
+		return e
 	}
 	if out != nil && len(resp.Data) > 0 {
 		return json.Unmarshal(resp.Data, out)

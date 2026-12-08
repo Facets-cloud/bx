@@ -173,6 +173,7 @@ func (s *server) handle(conn net.Conn) {
 	}
 	if err != nil {
 		resp = errorResponse(err)
+		resp.Retry = retryFor(req.Op, req.Args, err)
 	}
 	_ = json.NewEncoder(conn).Encode(resp)
 	_ = conn.Close() // the client has its answer; the log write doesn't hold it up
