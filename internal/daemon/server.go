@@ -42,6 +42,10 @@ type server struct {
 	lastURL   map[string]string               // each tab's URL as of its last logged request
 	shown     string                          // the tab bx last brought to the front
 
+	// closeFn, when set, closes a tab instead of the browser: tests use it
+	// to see what a task's end closes without a browser.
+	closeFn func(target.ID) error
+
 	stopOnce sync.Once
 	stop     chan struct{}
 }
@@ -190,7 +194,7 @@ func (s *server) dispatch(req Request) (any, error) {
 		tab, err := s.open(a["profile"], a["url"], !s.follows(a), t)
 		if sess, serr := s.session(tab.ID); err == nil && serr == nil {
 			tk := s.taskFor(a["session"])
-			tk.noteOpened(sess.id)
+			tk.noteOpened(sess.id, a["keep"] == "true")
 			tk.apply(sess, a)
 			s.recordFollow(sess)
 			ctx, cancel := context.WithTimeout(sess.ctx, 2*time.Second)
@@ -210,7 +214,7 @@ func (s *server) dispatch(req Request) (any, error) {
 	case "start":
 		return s.start(a)
 	case "done":
-		return s.finish(a["session"], a["summary"])
+		return s.finish(a["session"], a["summary"], a["tabs"], a["keep_tabs"] == "true")
 	case "record-start":
 		return s.recordStart(a["dir"], a["blur"])
 	case "record-stop":

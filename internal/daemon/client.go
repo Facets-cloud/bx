@@ -230,14 +230,15 @@ func errorResponse(err error) Response {
 	return Response{Error: fmt.Sprint(err), Code: exit.Upstream}
 }
 
-// howToWork is mode, pace and typing for this process's requests: the
-// environment's BX_MODE, BX_PACE and BX_TYPING, else the config's. A
-// task's own choices (start) override them in the daemon. BX_FOLLOW=1, the
+// howToWork is mode, pace, typing and tabs for this process's requests:
+// the environment's BX_MODE, BX_PACE, BX_TYPING and BX_TABS, else the
+// config's. A task's own choices (start, done's keep_tabs) override them in
+// the daemon. BX_FOLLOW=1, the
 // old way to bring tabs to the front, means watch.
 func howToWork() map[string]string {
 	c := LoadConfig()
 	out := map[string]string{}
-	for _, k := range []string{"mode", "pace", "typing"} {
+	for _, k := range []string{"mode", "pace", "typing", "tabs"} {
 		out[k] = c.Choice(k)
 		if v := os.Getenv("BX_" + strings.ToUpper(k)); slices.Contains(choices[k], v) {
 			out[k] = v

@@ -60,7 +60,7 @@ bx type <tab> <text> [--into <el>] [--submit Enter]  # key by key
 bx key <tab> <key>                        # Enter, Escape, Tab, ArrowDown, Meta+a
 bx batch <tab> '<json steps>' | --file <f> # several actions in one call
 bx start "<title>" [--mode watch] [--pace human] [--typing keys]  # begin a task; the pointer shows the title
-bx done ["<summary>"]                     # once, when finished; lists the tabs the task opened
+bx done ["<summary>"] [--keep-tabs]       # once, when finished; closes the tabs the task opened
 bx upload <tab> <el> <file> [<file> ...]
 bx download <tab> <el> [--out <dir>] [--name <file>]  # click a download, wait for the
                                           # file; prints its path. Default ~/Downloads
@@ -165,8 +165,13 @@ the user can see you are still working. When the browser task is
 finished, run `bx done "<one-line summary>"` once: the pointer shows it,
 then goes away. Don't run it between steps. Begin with
 `bx start "<task title>"`, so the pointer shows "Working on: <title>"
-between your calls. `done` lists the tabs the task opened; they stay
-open, so close the ones the user doesn't need.
+between your calls. `done` closes the tabs the task opened and lists
+the ones it closed. To leave a tab open for the user (a page they should
+look at, a draft to review), open it with `bx open <url> --keep` (MCP:
+`open` with `keep`), or keep them all with `bx done --keep-tabs` (MCP:
+`done` with `keep_tabs`) when the user wants to see the results. Tabs
+that were open before the task are never closed. Starting a task with a
+new title without `done` ends the old one the same way.
 
 When the user asks what bx did ("what did you do in my last session?",
 "which pages did you open yesterday?"), read the log instead of guessing:
@@ -206,8 +211,9 @@ paste). `--typing keys` (or the `typing` setting) types key by key, for the
 rare site that only reacts to key presses.
 
 To change the user's defaults for every task, when they ask for that, use
-`bx config set mode watch` (MCP: `settings`). BX_MODE, BX_PACE and BX_TYPING
-in the environment override the settings for one process.
+`bx config set mode watch` (MCP: `settings`); `bx config set tabs keep`
+leaves every task's tabs open at `done`. BX_MODE, BX_PACE, BX_TYPING and
+BX_TABS in the environment override the settings for one process.
 
 Every mode uses the same browser and logins, and all input arrives as real
 (trusted) events. Screenshots and snapshots leave the overlay out.
