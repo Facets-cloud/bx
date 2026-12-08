@@ -64,8 +64,10 @@ logged before that are included):
                                     each also takes off; lasts until bx stop
 
 Act (each waits for the page to settle and reports navigation, new tabs, dialogs):
-  bx open <url> [--profile <name>]  default: the profile you last used; prints the
-                                    tab and the page's interactive elements
+  bx open <url> [--profile <name>] [--keep]
+                                    default: the profile you last used; prints the
+                                    tab and the page's interactive elements; --keep
+                                    leaves the tab open when the task ends
   bx goto <tab> <url|back|forward|reload>
   bx click <tab> <el> [--double]
   bx hover <tab> <el>
@@ -106,8 +108,14 @@ Session (one agent's task: the on-page pointer shows its title between calls):
                                     watch brings the tab bx works in to the front; human
                                     slows each step down. Default: bx config, then BX_MODE,
                                     BX_PACE and BX_TYPING
-  bx done ["<summary>"]             the agent finished its browser work: the on-page
-                                    pointer shows Done and the summary, then goes away
+  bx done ["<summary>"] [--keep-tabs]
+                                    the agent finished its browser work: the on-page
+                                    pointer shows Done and the summary, then goes away,
+                                    and the tabs the task opened close (not ones opened
+                                    with --keep, nor any with --keep-tabs, bx config
+                                    set tabs keep, watch mode, a task renamed by a new
+                                    bx start title, or without bx start outside an
+                                    agent app): done lists the ones it kept
   bx history [<session>|current|previous] [--limit <n>]
                                     what bx did: recent sessions, or one session
                                     from start to end (tasks, pages, actions)
@@ -116,7 +124,7 @@ Session (one agent's task: the on-page pointer shows its title between calls):
                                     to do again later; pins are never deleted
   bx history pinned [<name>]        list pins, or show one as steps to follow again
   bx history unpin <name>
-  bx config                         the settings: mode, pace, typing and the log settings
+  bx config                         the settings: mode, pace, typing, tabs and the log settings
                                     (log.values, log.days, log.max, log.archive_max)
   bx config set <key> <value>       change one, such as bx config set mode watch
   bx status                         show the background connection, if any

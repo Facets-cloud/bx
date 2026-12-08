@@ -297,6 +297,7 @@ bx config                      # list them
 bx config set mode watch       # bring the browser to the front by default
 bx config set pace human       # act at human pace by default
 bx config set typing keys      # type key by key by default
+bx config set tabs keep        # leave the tabs a task opened open at done
 ```
 
 You can also ask the agent ("make watch my default"); it uses the
@@ -308,6 +309,7 @@ the settings.
 | `mode` | `fast`, `watch` | `fast` | `BX_MODE` |
 | `pace` | `full`, `human` | `full` | `BX_PACE` |
 | `typing` | `paste`, `keys` | `paste` | `BX_TYPING` |
+| `tabs` | `close`, `keep` | `close` | `BX_TABS` |
 | browser | `brave`, `chrome`, `brave-agent`, ... | see `bx use` | `BX_BROWSER` |
 
 The environment variables override the settings for one process, such as
@@ -320,7 +322,7 @@ earlier versions still works and means `BX_MODE=watch`.
 
 | Group | Tools |
 | --- | --- |
-| Session | `start` (title, mode, typing), `done` (summary; returns time taken, action count and the tabs it opened) |
+| Session | `start` (title, mode, typing), `done` (summary, keep_tabs; closes the tabs the task opened and returns time taken, action count and the tabs it closed and kept) |
 | Setup | `doctor`, `list_browsers`, `setup`, `launch`, `settings` |
 | Read | `list_profiles`, `list_tabs`, `snapshot`, `read`, `screenshot`, `eval`, `wait` |
 | Act | `open`, `goto`, `click`, `hover`, `drag`, `fill`, `type`, `key`, `upload`, `download`, `pdf`, `mouse`, `dialog`, `close_tab`, `batch` |
@@ -458,7 +460,26 @@ folder. [mx](https://github.com/Facets-cloud/mx) writes the same format.
 - **Remote debugging and Allow.** You turn on remote debugging once per
   browser, and click Allow once per browser run and after each upgrade.
 - **Full Disk Access on macOS 27** for the app that runs bx.
-- **Tabs it opens stay open** unless the agent closes them.
+- **Tabs it opens close at `done`.** bx closes only tabs the task itself
+  opened, never ones that were open before. The agent keeps a tab with
+  `open(keep: true)`, or all of them with `done(keep_tabs: true)`.
+  `bx config set tabs keep` leaves them all open, as earlier versions did.
+  When unsure, bx keeps the tab, and `done` lists it under `opened_tabs`:
+  - **Watch mode:** the user asked to see the tabs, so they stay.
+  - **One conversation, several subagents:** bx tracks tabs per session,
+    and the MCP server and every CLI command of one conversation share
+    one, subagents included: neither MCP nor the agent app says which
+    subagent sent a call. So once a session's task gets a new `start`
+    title before `done` (a reworded title, or a second subagent's task),
+    nothing closes until the next `done`, which keeps them all. Another
+    subagent that never calls `start` still shares the task.
+  - **Plain terminal:** outside an agent app the CLI shares one session a
+    day. `bx done` closes only tabs opened after `bx start`; without it,
+    it lists them.
+  - **MCP disconnect:** a client disconnecting or restarting the server
+    ends the pointer and closes nothing.
+  bx doesn't yet notice that you clicked in or switched to one of its tabs
+  during the task, so such a tab closes too unless the agent kept it.
 - **No confirm gate.** bx doesn't stop a click on Submit or Send by itself;
   the skill tells the agent to ask you first.
 
@@ -485,6 +506,14 @@ go build -o bin/bx .
 
 The tests need no browser. Changing daemon code means `bx stop` and a new
 Allow click, because the running daemon is the old binary.
+
+One test drives a real browser when asked: start a throwaway agent browser
+and this build's daemon for it, then run it.
+
+```sh
+bin/bx launch && bin/bx --browser chrome-agent list tabs
+BX_LIVE_BROWSER=chrome-agent go test ./internal/daemon -run Live -v
+```
 
 `scripts/npm-build.sh vX.Y.Z` builds `npm/` for a version. Pushing a `v*`
 tag runs the release workflow: it builds, attaches tarballs and checksums to

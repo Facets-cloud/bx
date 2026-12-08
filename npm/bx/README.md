@@ -128,7 +128,9 @@ By default the agent works in background tabs at full speed while you
 keep using the browser. Say "show me" and it brings each tab it works in
 to the front; say "at human pace" and it slows down. To change the
 defaults, run `bx config set mode watch` or `bx config set pace human`;
-the CLI and every MCP app read the same settings.
+the CLI and every MCP app read the same settings. The tabs a task opens
+close when it's done, unless the agent keeps them or you're watching;
+`bx config set tabs keep` leaves them open.
 
 To skip the Allow dialog entirely, the `launch` tool starts a separate
 copy of the browser just for agents, with its own profile and logins.
