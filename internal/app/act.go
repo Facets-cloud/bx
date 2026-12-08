@@ -85,6 +85,10 @@ func cmdFill(e env) error {
 		if err != nil {
 			return err
 		}
+		// The daemon logs a secret value by its length only. A daemon from
+		// before --stdin ignores the mark and, under log.values full, logs
+		// the value in full. A release build replaces an older daemon before
+		// it sends anything (daemon.replaceOlder); only a dev build meets one.
 		pairs, args["secret"] = [][2]string{{e.pos[1], v}}, "true"
 	} else {
 		if len(e.pos) < 3 || len(e.pos)%2 != 1 {
@@ -113,7 +117,7 @@ func cmdType(e env) error {
 		if err != nil {
 			return err
 		}
-		args["text"], args["secret"] = text, "true"
+		args["text"], args["secret"] = text, "true" // see cmdFill
 	} else {
 		if err := need(e.pos, 2, usage); err != nil {
 			return err

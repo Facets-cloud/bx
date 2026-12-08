@@ -10,11 +10,12 @@ import (
 // or may have acted on the page already (exit.RetryCheck), so an agent
 // doesn't click Submit twice after a failure. The rule is fail-safe: an
 // error is RetryCheck unless the op can't do anything twice, or the error
-// is marked as having happened before bx sent the page anything.
+// is marked as having happened before bx sent the page anything but
+// pointer moves (which bx makes before every action, to show where it acts).
 
-// unsent marks err as having happened before bx sent the page anything:
-// the tab or element wasn't there, a dialog was in the way, the element
-// never became visible.
+// unsent marks err as having happened before bx sent the page anything
+// but pointer moves: the tab or element wasn't there, a dialog was in the
+// way, the element never became visible.
 func unsent(err error) error {
 	if err == nil {
 		return nil
@@ -28,15 +29,36 @@ func unsent(err error) error {
 	return &c
 }
 
-// repeatableOps end the same way when they run twice: they read, or set
-// something to a given value (fill, emulate), or have nothing left to do
-// the second time (close, done).
+// acted marks err as having come after bx sent the page something that
+// counts, such as a field filled before the one that failed: the request
+// is RetryCheck, even for a validation error.
+func acted(err error) error {
+	if err == nil {
+		return nil
+	}
+	var e *exit.Error
+	if !errors.As(err, &e) {
+		e = &exit.Error{Code: exit.Upstream, Msg: err.Error()}
+	}
+	c := *e
+	c.Retry = exit.RetryCheck
+	return &c
+}
+
+// repeatableOps end the same way when they run twice, whatever they did
+// before they failed: they read, change only bx's own settings or the
+// browser's (emulate, mock, storage-change), have nothing left to do the
+// second time (close, done), or only move the pointer (hover: bx moves it
+// before every action too). fill is not one: it can click into a field,
+// and a select or date input gets change again even when its value is
+// already set. The batch scroll step is not one either: it scrolls to the
+// end, and on an endless list the second time loads more.
 var repeatableOps = map[string]bool{
 	"status": true, "stop": true, "tabs": true, "show": true, "start": true, "done": true,
 	"record-start": true, "record-stop": true, "close": true, "front": true,
 	"read": true, "snapshot": true, "screenshot": true, "wait": true, "pdf": true,
 	"console": true, "network": true, "storage": true, "performance": true,
-	"hover": true, "fill": true, "mock": true, "emulate": true, "storage-change": true,
+	"hover": true, "mock": true, "emulate": true, "storage-change": true,
 }
 
 // repeatable reports whether op, with args a, ends the same way when it
@@ -59,7 +81,10 @@ func retryFor(op string, a map[string]string, err error) string {
 		return exit.RetrySafe
 	}
 	var e *exit.Error
-	if errors.As(err, &e) && (e.Retry == exit.RetrySafe || e.Code == exit.Validation || e.Code == exit.Permission) {
+	if !errors.As(err, &e) || e.Retry == exit.RetryCheck {
+		return exit.RetryCheck
+	}
+	if e.Retry == exit.RetrySafe || e.Code == exit.Validation || e.Code == exit.Permission {
 		return exit.RetrySafe
 	}
 	return exit.RetryCheck

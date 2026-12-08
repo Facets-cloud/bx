@@ -101,7 +101,10 @@ func (s *server) drag(id, from, to string, timeout time.Duration) (ActResult, er
 			return unsent(exit.New(exit.User, "%s and %s are in different frames of the page: bx can only drag within one", from, to))
 		}
 		sess.indicateEl(ctx, "Drag", ef)
-		x1, y1, err := center(ctx, ef, timeout) // scrolls and measures; sends no input
+		// center scrolls the element into view and measures it. Unlike the
+		// batch scroll step, which scrolls to the end (and on an endless
+		// list loads more each time), doing it again ends the same way.
+		x1, y1, err := center(ctx, ef, timeout)
 		if err != nil {
 			return unsent(err)
 		}
@@ -210,8 +213,11 @@ func (s *server) fill(id string, pairs [][2]string, timeout time.Duration) (ActR
 		return ActResult{}, exit.New(exit.Validation, "fill needs an element and a value")
 	}
 	return s.actOn(id, timeout, func(ctx context.Context, sess *tabSession) error {
-		for _, p := range pairs {
+		for i, p := range pairs {
 			if err := fillOne(ctx, sess, p[0], p[1], timeout); err != nil {
+				if i > 0 { // the fields before it were filled
+					return acted(err)
+				}
 				return err
 			}
 		}
@@ -219,19 +225,22 @@ func (s *server) fill(id string, pairs [][2]string, timeout time.Duration) (ActR
 	})
 }
 
+// fillOne marks with unsent the errors it meets before it changes the
+// field: once it clicks in, types or sets a value, the field may have
+// reacted (a select that saves itself on change).
 func fillOne(ctx context.Context, sess *tabSession, el, value string, timeout time.Duration) error {
 	e, err := sess.element(ctx, el)
 	if err != nil {
-		return err
+		return unsent(err)
 	}
 	if err := waitVisible(ctx, e); err != nil {
-		return tabErr(err, "fill", el, timeout)
+		return unsent(tabErr(err, "fill", el, timeout))
 	}
 	sess.indicateEl(ctx, "Fill", e)
 	q := e.js
 	kind, err := evalEl[string](ctx, e, fmt.Sprintf(fieldKindJS, q))
 	if err != nil {
-		return upstream("fill "+el, err)
+		return unsent(upstream("fill "+el, err))
 	}
 	switch kind {
 	case "select":
@@ -241,8 +250,8 @@ func fillOne(ctx context.Context, sess *tabSession, el, value string, timeout ti
 		if err != nil {
 			return upstream("fill "+el, err)
 		}
-		if !ok {
-			return exit.New(exit.User, "%s has no option with value or text %q", el, value)
+		if !ok { // selectOptionJS changed nothing
+			return unsent(exit.New(exit.User, "%s has no option with value or text %q", el, value))
 		}
 		return nil
 	case "checkbox", "radio":
@@ -269,7 +278,7 @@ func setChecked(ctx context.Context, sess *tabSession, e elem, value string, tim
 	}
 	on, err := evalEl[bool](ctx, e, fmt.Sprintf(checkedJS, e.js))
 	if err != nil {
-		return upstream("fill "+el, err)
+		return unsent(upstream("fill "+el, err))
 	}
 	if on == want {
 		return nil

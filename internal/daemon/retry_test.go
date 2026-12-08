@@ -47,11 +47,14 @@ func TestRetryFor(t *testing.T) {
 		want string
 	}{
 		{"read", nil, plain, exit.RetrySafe},          // only reads
-		{"fill", nil, plain, exit.RetrySafe},          // sets a value: twice is the same
+		{"hover", nil, plain, exit.RetrySafe},         // only moves the pointer
+		{"fill", nil, plain, exit.RetryCheck},         // may have clicked in, or fired change
+		{"fill", nil, unsent(plain), exit.RetrySafe},  // the field wasn't there
 		{"click", nil, plain, exit.RetryCheck},        // may have clicked
 		{"click", nil, unsent(plain), exit.RetrySafe}, // failed before clicking
 		{"click", nil, nil, exit.RetryCheck},          // no answer at all
 		{"type", nil, exit.New(exit.Validation, "bad key"), exit.RetrySafe},
+		{"fill", nil, acted(exit.New(exit.Validation, "not true or false")), exit.RetryCheck}, // a field before it was filled
 		{"open", nil, exit.New(exit.Permission, "nobody clicked Allow"), exit.RetrySafe},
 		{"eval", nil, exit.New(exit.User, "script threw: x"), exit.RetryCheck},
 		{"goto", map[string]string{"url": "https://a.test/"}, plain, exit.RetrySafe},
@@ -77,7 +80,9 @@ func TestBatchRetry(t *testing.T) {
 	}{
 		{nil, Step{Action: "click"}, gone, exit.RetrySafe},
 		{nil, Step{Action: "click"}, crashed, exit.RetryCheck},
-		{[]Step{{Action: "fill"}, {Action: "wait"}, {Action: "goto", URL: "https://a.test/"}}, Step{Action: "click"}, gone, exit.RetrySafe},
+		{[]Step{{Action: "hover"}, {Action: "wait"}, {Action: "goto", URL: "https://a.test/"}}, Step{Action: "click"}, gone, exit.RetrySafe},
+		{[]Step{{Action: "fill"}}, Step{Action: "click"}, gone, exit.RetryCheck},   // the fill may have fired change
+		{[]Step{{Action: "scroll"}}, Step{Action: "click"}, gone, exit.RetryCheck}, // scrolled to the end: more may have loaded
 		{[]Step{{Action: "click"}}, Step{Action: "fill"}, gone, exit.RetryCheck},
 		{[]Step{{Action: "goto", URL: "back"}}, Step{Action: "click"}, gone, exit.RetryCheck},
 		{[]Step{{Action: "fill"}}, Step{Action: "type"}, crashed, exit.RetryCheck},
