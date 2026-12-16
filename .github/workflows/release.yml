@@ -82,20 +82,37 @@ jobs:
     # Opens a pull request in Facets-cloud/facets-marketplace that pins the
     # bx plugin to this tag's ref, sha and version. Runs after npm so the
     # catalog never points at a release whose package isn't served yet.
-    # Uses the repository secret MARKETPLACE_TOKEN: a fine-grained token
-    # with access to Facets-cloud/facets-marketplace only, Contents and
-    # Pull requests read and write.
+    # Authenticates as a GitHub App installed on facets-marketplace only,
+    # with Contents and Pull requests read and write. Its ID and private
+    # key are the repository secrets MARKETPLACE_APP_ID and
+    # MARKETPLACE_APP_PRIVATE_KEY; without the ID the job skips.
     needs: npm
     runs-on: ubuntu-latest
+    env:
+      MARKETPLACE_APP_ID: ${{ secrets.MARKETPLACE_APP_ID }}
     steps:
+      - name: Skip without the marketplace app
+        if: env.MARKETPLACE_APP_ID == ''
+        run: echo "::notice::MARKETPLACE_APP_ID is not set, so facets-marketplace keeps its current bx pin."
+      - name: Mint marketplace token
+        id: app-token
+        if: env.MARKETPLACE_APP_ID != ''
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ secrets.MARKETPLACE_APP_ID }}
+          private-key: ${{ secrets.MARKETPLACE_APP_PRIVATE_KEY }}
+          owner: Facets-cloud
+          repositories: facets-marketplace
+          permission-contents: write
+          permission-pull-requests: write
       - name: Open marketplace pull request
+        if: env.MARKETPLACE_APP_ID != ''
         env:
-          GH_TOKEN: ${{ secrets.MARKETPLACE_TOKEN }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
           TAG: ${{ github.ref_name }}
           SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          [ -n "$GH_TOKEN" ] || { echo "MARKETPLACE_TOKEN is not set"; exit 1; }
           repo=Facets-cloud/facets-marketplace
           branch="bump-bx-$TAG"
           git clone --depth 1 "https://x-access-token:$GH_TOKEN@github.com/$repo.git" marketplace
