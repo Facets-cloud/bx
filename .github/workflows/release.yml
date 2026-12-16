@@ -80,8 +80,9 @@ jobs:
 
   marketplace:
     # Opens a pull request in Facets-cloud/facets-marketplace that pins the
-    # bx plugin to this tag's ref, sha and version. Runs after npm so the
-    # catalog never points at a release whose package isn't served yet.
+    # bx and bx-cli plugins to this tag's ref, sha and version. Runs after
+    # npm so the catalog never points at a release whose package isn't
+    # served yet.
     # Uses the repository secret MARKETPLACE_TOKEN: a fine-grained token
     # with access to Facets-cloud/facets-marketplace only, Contents and
     # Pull requests read and write.
@@ -103,12 +104,18 @@ jobs:
           python3 - <<'PY'
           import json, os, pathlib
           tag, sha = os.environ["TAG"], os.environ["SHA"]
-          for f in (".claude-plugin/marketplace.json", ".agents/plugins/marketplace.json"):
+          # bx is in both catalogs; bx-cli ships no Codex manifest.
+          expected = {
+              ".claude-plugin/marketplace.json": {"bx", "bx-cli"},
+              ".agents/plugins/marketplace.json": {"bx"},
+          }
+          for f, names in expected.items():
               path = pathlib.Path(f)
               catalog = json.loads(path.read_text())
-              entries = [p for p in catalog["plugins"] if p["name"] == "bx"]
-              if not entries:
-                  raise SystemExit(f"{f}: no bx entry")
+              entries = [p for p in catalog["plugins"] if p["name"] in names]
+              missing = names - {p["name"] for p in entries}
+              if missing:
+                  raise SystemExit(f"{f}: no entry for {', '.join(sorted(missing))}")
               for p in entries:
                   p["source"]["ref"] = tag
                   p["source"]["sha"] = sha
@@ -117,14 +124,14 @@ jobs:
               path.write_text(json.dumps(catalog, indent=2, ensure_ascii=False) + "\n")
           PY
           if git diff --quiet; then
-            echo "bx is already pinned to $TAG"
+            echo "bx and bx-cli are already pinned to $TAG"
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -b "$branch"
-          git commit -am "Bump bx to $TAG"
+          git commit -am "Bump bx and bx-cli to $TAG"
           git push --force origin "$branch"
           gh pr view "$branch" --repo "$repo" >/dev/null 2>&1 || gh pr create --repo "$repo" \
-            --base main --head "$branch" --title "Bump bx to $TAG" \
-            --body "Pins bx to $TAG ($SHA). Opened by the bx release workflow: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            --base main --head "$branch" --title "Bump bx and bx-cli to $TAG" \
+            --body "Pins bx and bx-cli to $TAG ($SHA). Opened by the bx release workflow: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}"
