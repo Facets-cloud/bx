@@ -77,3 +77,71 @@ jobs:
       - name: Remove .npmrc
         if: always()
         run: rm -f ~/.npmrc
+
+  marketplace:
+    # Opens a pull request in Facets-cloud/facets-marketplace that pins the
+    # bx plugin to this tag's ref, sha and version. Runs after npm so the
+    # catalog never points at a release whose package isn't served yet.
+    # Authenticates as a GitHub App installed on facets-marketplace only,
+    # with Contents and Pull requests read and write. Its ID and private
+    # key are the repository secrets MARKETPLACE_APP_ID and
+    # MARKETPLACE_APP_PRIVATE_KEY; without the ID the job skips.
+    needs: npm
+    runs-on: ubuntu-latest
+    env:
+      MARKETPLACE_APP_ID: ${{ secrets.MARKETPLACE_APP_ID }}
+    steps:
+      - name: Skip without the marketplace app
+        if: env.MARKETPLACE_APP_ID == ''
+        run: echo "::notice::MARKETPLACE_APP_ID is not set, so facets-marketplace keeps its current bx pin."
+      - name: Mint marketplace token
+        id: app-token
+        if: env.MARKETPLACE_APP_ID != ''
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ secrets.MARKETPLACE_APP_ID }}
+          private-key: ${{ secrets.MARKETPLACE_APP_PRIVATE_KEY }}
+          owner: Facets-cloud
+          repositories: facets-marketplace
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Open marketplace pull request
+        if: env.MARKETPLACE_APP_ID != ''
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          TAG: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          repo=Facets-cloud/facets-marketplace
+          branch="bump-bx-$TAG"
+          git clone --depth 1 "https://x-access-token:$GH_TOKEN@github.com/$repo.git" marketplace
+          cd marketplace
+          python3 - <<'PY'
+          import json, os, pathlib
+          tag, sha = os.environ["TAG"], os.environ["SHA"]
+          for f in (".claude-plugin/marketplace.json", ".agents/plugins/marketplace.json"):
+              path = pathlib.Path(f)
+              catalog = json.loads(path.read_text())
+              entries = [p for p in catalog["plugins"] if p["name"] == "bx"]
+              if not entries:
+                  raise SystemExit(f"{f}: no bx entry")
+              for p in entries:
+                  p["source"]["ref"] = tag
+                  p["source"]["sha"] = sha
+                  if "version" in p:
+                      p["version"] = tag.removeprefix("v")
+              path.write_text(json.dumps(catalog, indent=2, ensure_ascii=False) + "\n")
+          PY
+          if git diff --quiet; then
+            echo "bx is already pinned to $TAG"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$branch"
+          git commit -am "Bump bx to $TAG"
+          git push --force origin "$branch"
+          gh pr view "$branch" --repo "$repo" >/dev/null 2>&1 || gh pr create --repo "$repo" \
+            --base main --head "$branch" --title "Bump bx to $TAG" \
+            --body "Pins bx to $TAG ($SHA). Opened by the bx release workflow: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}"
