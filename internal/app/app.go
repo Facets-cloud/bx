@@ -67,7 +67,8 @@ Act (each waits for the page to settle and reports navigation, new tabs, dialogs
   bx open <url> [--profile <name>] [--keep]
                                     default: the profile you last used; prints the
                                     tab and the page's interactive elements; --keep
-                                    leaves the tab open when the task ends
+                                    leaves the tab open when the task ends, even
+                                    with bx config set tabs close
   bx goto <tab> <url|back|forward|reload>
   bx click <tab> <el> [--double]
   bx hover <tab> <el>
@@ -110,12 +111,12 @@ Session (one agent's task: the on-page pointer shows its title between calls):
                                     BX_PACE and BX_TYPING
   bx done ["<summary>"] [--keep-tabs]
                                     the agent finished its browser work: the on-page
-                                    pointer shows Done and the summary, then goes away,
-                                    and the tabs the task opened close (not ones opened
-                                    with --keep, nor any with --keep-tabs, bx config
-                                    set tabs keep, watch mode, a task renamed by a new
-                                    bx start title, or without bx start outside an
-                                    agent app): done lists the ones it kept
+                                    pointer shows Done and the summary, then goes away.
+                                    The tabs the task opened stay open, and done lists
+                                    them. With bx config set tabs close they close (not
+                                    ones opened with --keep, nor any with --keep-tabs,
+                                    watch mode, a task renamed by a new bx start title,
+                                    or without bx start outside an agent app)
   bx history [<session>|current|previous] [--limit <n>]
                                     what bx did: recent sessions, or one session
                                     from start to end (tasks, pages, actions)

@@ -20,7 +20,7 @@ type Config struct {
 	Mode    string    `json:"mode,omitempty"`    // fast (default) or watch: whether the browser comes to the front
 	Pace    string    `json:"pace,omitempty"`    // full (default) or human
 	Typing  string    `json:"typing,omitempty"`  // paste (default) or keys
-	Tabs    string    `json:"tabs,omitempty"`    // close (default) or keep: what done does with the tabs a task opened
+	Tabs    string    `json:"tabs,omitempty"`    // keep (default) or close: what done does with the tabs a task opened
 	Log     LogConfig `json:"log"`
 }
 
@@ -28,8 +28,8 @@ type Config struct {
 // browser is: fast leaves it where it is, watch brings the tab bx works in
 // to the front. Pace is how fast bx acts, in either mode. Typing is how
 // text goes in. Tabs is what happens to the tabs a task opened when it
-// ends: close closes them (except the ones the agent kept), keep leaves
-// them all open. The defaults come from here; BX_MODE, BX_PACE, BX_TYPING
+// ends: keep leaves them all open, close closes them (except the ones the
+// agent kept). The defaults come from here; BX_MODE, BX_PACE, BX_TYPING
 // and BX_TABS override them for one process; an agent's start call
 // overrides mode, pace and typing for its task, and done's keep_tabs keeps
 // its tabs.
@@ -37,7 +37,7 @@ var choices = map[string][]string{
 	"mode":   {"fast", "watch"},
 	"pace":   {"full", "human"},
 	"typing": {"paste", "keys"},
-	"tabs":   {tabsClose, tabsKeep},
+	"tabs":   {tabsKeep, tabsClose},
 }
 
 // Choice is the configured value for mode, pace, typing or tabs, or its default.
@@ -164,7 +164,7 @@ func (c Config) Settings() []Setting {
 		{"mode", c.Choice("mode"), "fast", "fast: the browser stays where it is; watch: the tab bx works in comes to the front"},
 		{"pace", c.Choice("pace"), "full", "full: act at once; human: glide the pointer and pause between steps, to follow along"},
 		{"typing", c.Choice("typing"), "paste", "paste: put text in at once; keys: type key by key, for sites that ignore pasted text"},
-		{"tabs", c.Choice("tabs"), tabsClose, "close: done closes the tabs a task opened, except kept ones; keep: they stay open"},
+		{"tabs", c.Choice("tabs"), tabsKeep, "keep: the tabs a task opened stay open at done; close: done closes them, except kept ones"},
 		{"log.values", l.values(), "on", "on: log actions, not what was typed; full: typed values too; off: no log"},
 		{"log.days", strconv.Itoa(l.days()), strconv.Itoa(DefaultLogDays), "delete sessions older than this many days; 0 keeps them (the size limits still apply)"},
 		{"log.max", orDefault(l.Max, DefaultLogMax), DefaultLogMax, "plain session files may take this much; past it the oldest are gzipped"},

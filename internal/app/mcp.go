@@ -357,9 +357,9 @@ func readTools() []mcpTool {
 		opTool("list_tabs", "List open tabs, optionally only those of one profile.", "tabs",
 			map[string]any{"profile": str("Profile name or folder, exact.")}, nil, map[string]string{"profile": "profile"}),
 		opTool("open", "Open a URL in a new tab; returns the tab and the page's interactive elements. "+
-			"done closes the tabs a task opened unless you keep them.", "open",
+			"It stays open when the task ends, unless the user set tabs to close.", "open",
 			map[string]any{"url": str("http(s), file or about URL."), "profile": str("Profile name or folder. Default: the one last used."), "timeout": waitArg,
-				"keep": boolean("Leave this tab open when the task ends, such as a page the user should look at.")},
+				"keep": boolean("Leave this tab open when the task ends even if the user set tabs to close, such as a page they should look at.")},
 			[]string{"url"}, map[string]string{"url": "url", "profile": "profile", "keep": "keep"}),
 		{Name: "snapshot", Description: "The tab's elements as an indented accessibility tree; each gets a ref like e12 for the actions. " +
 			"Prefer this to a screenshot. On a big page, pass interactive for only what can be clicked or typed in (plus headings), " +
@@ -573,11 +573,11 @@ func actTools() []mcpTool {
 			[]string{"title"}, map[string]string{"title": "title", "mode": "task_mode", "pace": "task_pace", "typing": "task_typing"}),
 		opTool("done", "Call this once when you have finished the user's browser task, with a one-line summary such as "+
 			"\"Filled the access form, not submitted\". The pointer on the page shows Done and your summary, then goes away. "+
-			"It closes the tabs the task opened, except those opened with keep (tabs that were open before are never closed); "+
-			"in watch mode, or after start with a new title, it keeps them all. It returns the ones it closed and, in opened_tabs, "+
-			"the ones that stay open: close the ones the user doesn't need with close_tab. Don't call it between steps.", "done",
+			"The tabs the task opened stay open. If the user set tabs to close, it closes them, except those opened with keep "+
+			"(tabs that were open before are never closed); in watch mode, or after start with a new title, it still keeps them all. "+
+			"It returns the ones it closed and, in opened_tabs, the ones that stay open: close the ones the user doesn't need with close_tab. Don't call it between steps.", "done",
 			map[string]any{"summary": str("What you did, in under 60 characters."),
-				"keep_tabs": boolean("Leave every tab the task opened open, such as when the user wants to see the results.")},
+				"keep_tabs": boolean("Leave every tab the task opened open even if the user set tabs to close, such as when they want to see the results.")},
 			nil, map[string]string{"summary": "summary", "keep_tabs": "keep_tabs"}),
 		opTool("close_tab", "Close a tab. Close only tabs you opened.", "close",
 			map[string]any{"tab": tab}, []string{"tab"}, map[string]string{"tab": "tab"}),

@@ -298,9 +298,9 @@ func cmdRecordStop(e env) error {
 }
 
 // cmdDone tells the browser's pages that the agent finished its browser
-// work: the on-page pointer shows "Done" and the summary, then goes away,
-// and the tabs the task opened close unless --keep-tabs (or open --keep,
-// or bx config set tabs keep) keeps them. Without a running connection
+// work: the on-page pointer shows "Done" and the summary, then goes away.
+// The tabs the task opened stay open, unless bx config set tabs close, and
+// then --keep-tabs or open --keep still keeps them. Without a running connection
 // there is nothing to tidy, which is not an error.
 func cmdDone(e env) error {
 	summary := strings.Join(e.pos, " ")

@@ -44,8 +44,8 @@ type TaskSummary struct {
 
 // The tabs setting: what happens to the tabs a task opened when it ends.
 const (
-	tabsClose = "close" // close them, except the ones kept (the default)
-	tabsKeep  = "keep"  // leave them all open, as bx did before
+	tabsKeep  = "keep"  // leave them all open (the default)
+	tabsClose = "close" // close them, except the ones kept
 )
 
 // TODO: also keep a tab the user worked in or brought to the front during
@@ -176,14 +176,15 @@ func (t *task) noteOpened(id target.ID, keep bool) {
 }
 
 // endTabs splits the tabs the task opened into those to close and those to
-// leave open as the task ends. tabs is the tabs setting; keepAll is done's
+// leave open as the task ends. tabs is the tabs setting: anything but close
+// keeps them all; keepAll is done's
 // keep_tabs, or watch mode. Only tabs the task opened are ever closed: a
 // tab that was open before the task is not in t.opened.
 func (t *task) endTabs(tabs string, keepAll bool) (closing, keeping []target.ID) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	for _, id := range t.opened {
-		if keepAll || tabs == tabsKeep || t.renamed || t.keep[id] {
+		if keepAll || tabs != tabsClose || t.renamed || t.keep[id] {
 			keeping = append(keeping, id)
 		} else {
 			closing = append(closing, id)
@@ -234,9 +235,9 @@ func (s *server) tabsByID(ids []target.ID) []Tab {
 }
 
 // finish closes the session: its tabs' pointers show Done and the summary,
-// then go away, and the tabs it opened close unless they are kept (done's
-// keep_tabs, open's keep, the tabs setting keep, watch mode, a renamed
-// task, or the CLI's daily session without bx start). Without a session it
+// then go away. The tabs it opened stay open, unless the tabs setting is
+// close; even then some are kept (done's keep_tabs, open's keep, watch mode,
+// a renamed task, or the CLI's daily session without bx start). Without a session it
 // tidies every tab bx has drawn on and closes nothing.
 func (s *server) finish(a map[string]string) (any, error) {
 	id := a["session"]

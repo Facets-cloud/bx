@@ -80,12 +80,16 @@ func TestOpenKeepKeepsThatTab(t *testing.T) {
 	}
 }
 
-func TestTabsSettingKeepKeepsThemAll(t *testing.T) {
-	s, closed := tabServer(t)
-	s.taskFor("a").noteOpened("t1", false)
-	sum := finishTask(t, s, "a", tabsKeep, false)
-	if len(*closed) != 0 || !slices.Equal(ids(sum.Opened), []target.ID{"t1"}) {
-		t.Errorf("tabs keep: closed %v, open %v", *closed, ids(sum.Opened))
+// Only an explicit close closes tabs: the default and a request without the
+// setting leave them open.
+func TestDoneKeepsTabsUnlessTheSettingIsClose(t *testing.T) {
+	for _, tabs := range []string{tabsKeep, Config{}.Choice("tabs"), ""} {
+		s, closed := tabServer(t)
+		s.taskFor("a").noteOpened("t1", false)
+		sum := finishTask(t, s, "a", tabs, false)
+		if len(*closed) != 0 || !slices.Equal(ids(sum.Opened), []target.ID{"t1"}) {
+			t.Errorf("tabs %q: closed %v, open %v", tabs, *closed, ids(sum.Opened))
+		}
 	}
 }
 
@@ -236,18 +240,18 @@ func TestDailyCLISessionClosesOnlyStartedTabs(t *testing.T) {
 
 func TestTabsSetting(t *testing.T) {
 	var c Config
-	if c.Choice("tabs") != tabsClose {
-		t.Errorf("default tabs = %q, want close", c.Choice("tabs"))
+	if c.Choice("tabs") != tabsKeep {
+		t.Errorf("default tabs = %q, want keep", c.Choice("tabs"))
 	}
-	if err := c.Set("tabs", "keep", false); err != nil || c.Choice("tabs") != tabsKeep {
-		t.Errorf("set tabs keep: %v, got %q", err, c.Choice("tabs"))
+	if err := c.Set("tabs", "close", false); err != nil || c.Choice("tabs") != tabsClose {
+		t.Errorf("set tabs close: %v, got %q", err, c.Choice("tabs"))
 	}
 	if err := c.Set("tabs", "sometimes", false); err == nil {
 		t.Error("tabs took an unknown value")
 	}
 	t.Setenv("HOME", t.TempDir())
-	t.Setenv("BX_TABS", "keep")
-	if got := howToWork()["tabs"]; got != tabsKeep {
-		t.Errorf("BX_TABS=keep: howToWork tabs = %q", got)
+	t.Setenv("BX_TABS", "close")
+	if got := howToWork()["tabs"]; got != tabsClose {
+		t.Errorf("BX_TABS=close: howToWork tabs = %q", got)
 	}
 }
