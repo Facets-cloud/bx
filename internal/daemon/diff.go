@@ -8,12 +8,15 @@ import (
 
 	"github.com/chromedp/cdproto/accessibility"
 	"github.com/chromedp/cdproto/cdp"
+	"github.com/chromedp/chromedp"
 )
 
 // takeSnapshot reads the accessibility tree, keeping the refs of elements
 // still on the page from the last snapshot of the same document, and
 // remembers the result. The caller holds sess.mu.
 func (sess *tabSession) takeSnapshot(ctx context.Context) (Snapshot, error) {
+	// Armed before the tree is read, so a change during the read counts as late.
+	_, _ = chromedp.Run(ctx, chromedp.Evaluate[chromedp.Void](watchJS+".arm()"))
 	tree, err := cdp.Call(ctx, sess.t, accessibility.GetFullAXTree, accessibility.GetFullAXTreeParams{})
 	if err != nil {
 		return Snapshot{}, upstream("snapshot", err)
@@ -65,6 +68,12 @@ func (s *server) changes(id string) []string {
 	if sess.refLoader != oldLoader {
 		return screen("new page loaded, refs start again; what you can act on now:", snap)
 	}
+	return changeLines(old, snap)
+}
+
+// changeLines is the diff from old to snap or, when that would be long, the
+// interactive snapshot.
+func changeLines(old []SnapNode, snap Snapshot) []string {
 	if d := diffNodes(old, snap.Nodes); len(d) <= maxChanges {
 		return d
 	}

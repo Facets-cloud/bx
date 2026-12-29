@@ -42,11 +42,13 @@ type tabSession struct {
 	refs      refState     // refs of the latest snapshot
 	refLoader cdp.LoaderID // the document those refs belong to
 	snap      []SnapNode   // the latest snapshot, for the changes an action reports
+	told      place        // where the agent was last told the tab is, see late
 	pointer   *[2]float64  // where bx's on-page pointer last stood, to carry it across pages
 	fast      atomic.Bool  // full pace, the default; false when the request asked for human pace (pace human)
 	keyTyping atomic.Bool  // the current request asked to type key by key (BX_TYPING=keys)
 	title     atomic.Value // string: the title of the agent session acting on the tab, if it gave one
 	step      atomic.Value // string: "3/32" while a batch runs, shown in the pointer's tag
+	patient   atomic.Bool  // a batch step that another follows is running, see settle
 	named     atomic.Value // map[string]string: each ref of the latest snapshot as role and name, for the log
 	clicked   atomic.Int64 // unix nanoseconds of the last click on the tab, see paste
 
@@ -198,9 +200,9 @@ type ActResult struct {
 	Changes []string `json:"changes,omitempty"`
 }
 
-// act runs an action, then waits the way a person would before the next
-// step: for a navigation the action started to load, and for the page to
-// stop changing. A dialog that opens ends the wait and is reported.
+// act runs an action, then waits for its effect (see settle): what it
+// changed on the page, or the page it led to. A dialog that opens ends the
+// wait and is reported. What the page does later, late reports.
 func (s *server) act(sess *tabSession, timeout time.Duration, fn func(ctx context.Context) error) (ActResult, error) {
 	if err := sess.errIfDialog(); err != nil {
 		return ActResult{}, err
@@ -213,16 +215,9 @@ func (s *server) act(sess *tabSession, timeout time.Duration, fn func(ctx contex
 	defer func() { sess.dmu.Lock(); sess.interrupt = nil; sess.dmu.Unlock() }()
 
 	before := s.openedBy(sess.id, nil)
-	loader := sess.loaderID(actx)
-	var started atomic.Bool
-	go func() {
-		for _, err := range cdp.Events(actx, sess.t, page.FrameStartedLoading) {
-			if err != nil {
-				return
-			}
-			started.Store(true)
-		}
-	}()
+	main, loader := sess.mainFrame(actx)
+	l := sess.countLoads(actx, main)
+	_, _ = chromedp.Run(actx, chromedp.Evaluate[chromedp.Void](watchJS+".act()")) // before the action, so an instant effect is seen
 
 	ctx, cancel := context.WithTimeout(actx, timeout)
 	err := fn(ctx)
@@ -233,47 +228,21 @@ func (s *server) act(sess *tabSession, timeout time.Duration, fn func(ctx contex
 	if err != nil {
 		return ActResult{}, err
 	}
-	s.settle(actx, sess, &started)
+	sctx, cancel := context.WithTimeout(actx, 2*maxWait+time.Second) // a page that hangs answers no poll
+	settle(sctx, sess.patient.Load(), func() (pageState, error) { return sess.pageState(sctx) }, l)
+	cancel()
 	if errors.Is(context.Cause(actx), errDialog) {
 		return ActResult{NewTabs: []string{}, Dialog: sess.pendingDialog()}, nil
 	}
 	r := ActResult{NewTabs: s.openedBy(sess.id, before)}
 	r.Navigated = sess.loaderID(actx) != loader
 	r.URL, r.Title = sess.location(actx)
+	sess.told = place{r.URL, r.Title}
 	if r.Navigated {
 		sess.say(actx, "Page loaded") // the new page has no pointer until bx draws it again
 	}
 	return r, nil
 }
-
-// settle waits up to 100ms for a navigation to start, up to 3s for one to
-// finish loading, then for the DOM to go 100ms without a change (3s at most).
-func (s *server) settle(ctx context.Context, sess *tabSession, started *atomic.Bool) {
-	time.Sleep(100 * time.Millisecond)
-	if started.Load() {
-		lctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-		for lctx.Err() == nil {
-			state, err := chromedp.Run(lctx, chromedp.Evaluate[string]("document.readyState"))
-			if err == nil && state == "complete" {
-				break
-			}
-			time.Sleep(100 * time.Millisecond)
-		}
-		cancel()
-	}
-	sctx, cancel := context.WithTimeout(ctx, 4*time.Second)
-	defer cancel()
-	_, _ = chromedp.Run(sctx, chromedp.Evaluate[bool](stableDOMJS, chromedp.EvalAwaitPromise))
-}
-
-const stableDOMJS = `new Promise(resolve => {
-	let quiet;
-	const done = () => { observer.disconnect(); resolve(true); };
-	const observer = new MutationObserver(() => { clearTimeout(quiet); quiet = setTimeout(done, 100); });
-	observer.observe(document, {subtree: true, childList: true, attributes: true, characterData: true});
-	quiet = setTimeout(done, 100);
-	setTimeout(done, 3000);
-})`
 
 // openedBy lists page targets opened by tab id, leaving out those in skip.
 func (s *server) openedBy(id target.ID, skip []string) []string {
@@ -295,11 +264,17 @@ func (s *server) openedBy(id target.ID, skip []string) []string {
 }
 
 func (sess *tabSession) loaderID(ctx context.Context) cdp.LoaderID {
+	_, loader := sess.mainFrame(ctx)
+	return loader
+}
+
+// mainFrame returns the tab's main frame and the document it shows.
+func (sess *tabSession) mainFrame(ctx context.Context) (cdp.FrameID, cdp.LoaderID) {
 	tree, err := cdp.Call(ctx, sess.t, page.GetFrameTree, cdp.Empty{})
 	if err != nil || tree.FrameTree == nil || tree.FrameTree.Frame == nil {
-		return ""
+		return "", ""
 	}
-	return tree.FrameTree.Frame.LoaderID
+	return tree.FrameTree.Frame.ID, tree.FrameTree.Frame.LoaderID
 }
 
 func (sess *tabSession) location(ctx context.Context) (string, string) {

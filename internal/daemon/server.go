@@ -159,6 +159,10 @@ func (s *server) handle(conn net.Conn) {
 	resp := Response{}
 	began, title := time.Now(), s.taskTitle(req.Args["session"])
 	req.names = s.refNames(req.Args["tab"])
+	var since []string
+	if tab := req.Args["tab"]; tab != "" && req.Op != "close" {
+		since = s.late(tab)
+	}
 	data, err := s.dispatch(req)
 	took := time.Since(began)
 	if title == "" {
@@ -170,6 +174,7 @@ func (s *server) handle(conn net.Conn) {
 	if err != nil {
 		resp = errorResponse(err)
 	}
+	resp.Since = since
 	_ = json.NewEncoder(conn).Encode(resp)
 	_ = conn.Close() // the client has its answer; the log write doesn't hold it up
 	s.audit(req, title, data, err, took)
@@ -203,6 +208,7 @@ func (s *server) dispatch(req Request) (any, error) {
 		}
 		if err == nil {
 			tab.Page = s.changes(tab.ID)
+			s.tell(tab)
 		}
 		return tab, err
 	case "show":

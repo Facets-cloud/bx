@@ -49,11 +49,13 @@ func (s *server) batch(id, raw string, timeout time.Duration) (BatchResult, erro
 		return BatchResult{}, err
 	}
 	defer sess.step.Store("")
+	defer sess.patient.Store(false)
 	for i, st := range steps {
 		if i > 0 {
 			sess.stepPause()
 		}
 		sess.step.Store(fmt.Sprintf("%d/%d", i+1, len(steps)))
+		sess.patient.Store(i < len(steps)-1)
 		r, err := s.step(id, st, timeout)
 		if err != nil {
 			res.Failed, res.Error = &i, err.Error()

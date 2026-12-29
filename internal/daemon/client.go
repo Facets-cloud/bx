@@ -34,6 +34,10 @@ type Request struct {
 	// names maps the tab's refs to role and name as they were when the
 	// request arrived, for the log; the daemon fills it in.
 	names map[string]string
+
+	// Late gets what the page did after the tab's last reply, if anything,
+	// before Call returns, whether the request itself worked or not.
+	Late func([]string) `json:"-"`
 }
 
 // Response is the daemon's answer. Code is an exit code when Error is set.
@@ -41,6 +45,7 @@ type Response struct {
 	Data  json.RawMessage `json:"data,omitempty"`
 	Error string          `json:"error,omitempty"`
 	Code  int             `json:"code,omitempty"`
+	Since []string        `json:"since,omitempty"` // what the page did after the tab's last reply
 }
 
 // connectWait bounds how long a starting daemon may wait for the user to
@@ -115,6 +120,9 @@ func Call(browser string, req Request, out any, start bool) error {
 	var resp Response
 	if err := json.NewDecoder(conn).Decode(&resp); err != nil {
 		return exit.New(exit.Upstream, "daemon closed the connection: %v (see %s)", err, log)
+	}
+	if len(resp.Since) > 0 && req.Late != nil {
+		req.Late(resp.Since)
 	}
 	if strings.HasPrefix(resp.Error, "unknown daemon op") {
 		// The running daemon is an older bx, kept alive across an upgrade

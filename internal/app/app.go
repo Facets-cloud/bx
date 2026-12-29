@@ -172,6 +172,7 @@ func Run(argv []string) int {
 		maybeNoticeUpdate(os.Stderr)
 	}
 	e := env{a: a, o: o, b: b}
+	defer o.flushLate()
 	if err := e.dispatch(); err != nil {
 		return o.fail(err)
 	}
@@ -265,5 +266,5 @@ func joinWords(p []string) string {
 
 // call sends one op to the daemon, starting it if needed.
 func (e env) call(op string, args map[string]string, res any) error {
-	return daemon.Call(e.b.Name, daemon.Request{Op: op, Args: args}, res, true)
+	return daemon.Call(e.b.Name, daemon.Request{Op: op, Args: args, Late: e.o.gotLate}, res, true)
 }

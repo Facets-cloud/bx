@@ -51,7 +51,10 @@ type mcpTool struct {
 type mcpContent struct {
 	text  string
 	image []byte
+	late  []string // what the page did after the tab's last reply; set on errors too
 }
+
+func (c *mcpContent) gotLate(lines []string) { c.late = lines }
 
 func cmdMCP(e env) error {
 	return serveMCP(os.Stdin, os.Stdout)
@@ -152,7 +155,8 @@ const mcpInstructions = `bx drives the user's own running browser, in a named pr
 	`which waits up to 10s to appear), or a CSS selector. Work in few calls: once you understand the page, send the steps as one batch; ` +
 	`role and name let one batch go across screens. Every tool also takes browser (default: the user's) and the waiting ones a timeout (default 30s). ` +
 	`Each action reports changes; after a big change it returns the new screen, so you rarely need another snapshot. ` +
-	`and get data out with one eval that returns only the fields you need. Begin a browser task with start (a short title), and when it is finished call done once with a short summary. Ask the user before submitting forms, sending messages, ` +
+	`What the page did after a reply comes first in the next reply on that tab, under "since the last reply:"; use wait to see a slow result now. ` +
+	`Get data out with one eval that returns only the fields you need. Begin a browser task with start (a short title), and when it is finished call done once with a short summary. Ask the user before submitting forms, sending messages, ` +
 	`buying or deleting. The first call after the browser starts makes it ask the user to Allow. ` +
 	`To debug a page, use console and network (pass since with the last id you saw, to see only what an action caused), ` +
 	`then network with request for the failing request's bodies; storage, performance and emulate cover the rest.`
@@ -175,19 +179,32 @@ func callTool(params json.RawMessage, byName map[string]mcpTool) map[string]any 
 	if err := checkArgs(t, p.Arguments); err != nil {
 		return toolError(err)
 	}
-	c, err := t.run(p.Arguments)
-	if err != nil {
-		return toolError(err)
+	return toolResult(t.run(p.Arguments))
+}
+
+// toolResult is a tool's reply. Late changes come first, as a text of their
+// own, so the result after them still parses as before.
+func toolResult(c mcpContent, err error) map[string]any {
+	res := map[string]any{}
+	var content []any
+	if len(c.late) > 0 {
+		content = append(content, map[string]any{"type": "text", "text": lateHeader + "\n" + strings.Join(c.late, "\n")})
 	}
-	if c.image != nil {
-		content := []any{map[string]any{
-			"type": "image", "mimeType": "image/png", "data": base64.StdEncoding.EncodeToString(c.image)}}
+	switch {
+	case err != nil:
+		res = toolError(err)
+		content = append(content, res["content"].([]any)...)
+	case c.image != nil:
+		content = append(content, map[string]any{
+			"type": "image", "mimeType": "image/png", "data": base64.StdEncoding.EncodeToString(c.image)})
 		if c.text != "" {
 			content = append(content, map[string]any{"type": "text", "text": c.text})
 		}
-		return map[string]any{"content": content}
+	default:
+		content = append(content, map[string]any{"type": "text", "text": c.text})
 	}
-	return map[string]any{"content": []any{map[string]any{"type": "text", "text": c.text}}}
+	res["content"] = content
+	return res
 }
 
 // checkArgs rejects arguments the tool does not take, so a misnamed one
@@ -254,13 +271,15 @@ func daemonCall(args map[string]any, op string, req map[string]string) (mcpConte
 	}
 	usedBrowsers.Store(b.Name, true)
 	var res json.RawMessage
-	if err := daemon.Call(b.Name, daemon.Request{Op: op, Args: req}, &res, true); err != nil {
-		return mcpContent{}, err
+	var c mcpContent
+	if err := daemon.Call(b.Name, daemon.Request{Op: op, Args: req, Late: c.gotLate}, &res, true); err != nil {
+		return c, err
 	}
-	if len(res) == 0 || string(res) == "null" {
-		return mcpContent{text: `{"ok":true}`}, nil
+	c.text = string(res)
+	if len(res) == 0 || c.text == "null" {
+		c.text = `{"ok":true}`
 	}
-	return mcpContent{text: string(res)}, nil
+	return c, nil
 }
 
 // schema builds a JSON Schema object; every tool also takes browser and
@@ -610,17 +629,20 @@ func screenshotTool(args map[string]any) (mcpContent, error) {
 		return mcpContent{}, exit.New(exit.Validation, "screenshot: path must be absolute, got %q", path)
 	}
 	var img daemon.Image
-	if err := daemon.Call(b.Name, daemon.Request{Op: "screenshot", Args: req}, &img, true); err != nil {
-		return mcpContent{}, err
+	var c mcpContent
+	if err := daemon.Call(b.Name, daemon.Request{Op: "screenshot", Args: req, Late: c.gotLate}, &img, true); err != nil {
+		return c, err
 	}
+	c.image = img.PNG
 	if path == "" {
-		return mcpContent{image: img.PNG}, nil
+		return c, nil
 	}
 	if err := savePNG(path, img.PNG); err != nil {
-		return mcpContent{}, err
+		return c, err
 	}
 	out, _ := json.Marshal(map[string]any{"path": path, "bytes": len(img.PNG)})
-	return mcpContent{image: img.PNG, text: string(out)}, nil
+	c.text = string(out)
+	return c, nil
 }
 
 // savePNG writes a screenshot to path, creating missing folders.
@@ -674,13 +696,14 @@ func snapshotTool(args map[string]any) (mcpContent, error) {
 	}
 	var s daemon.Snapshot
 	if err := json.Unmarshal([]byte(c.text), &s); err != nil {
-		return mcpContent{}, err
+		return c, err
 	}
 	interactive, _ := args["interactive"].(bool)
 	if s, err = s.Filter(argString(args, "within"), interactive); err != nil {
-		return mcpContent{}, err
+		return c, err
 	}
-	return mcpContent{text: s.Text()}, nil
+	c.text = s.Text()
+	return c, nil
 }
 
 func orDefault(v, d string) string {

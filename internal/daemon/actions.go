@@ -641,7 +641,11 @@ func (s *server) snapshot(id string, timeout time.Duration) (Snapshot, error) {
 	ctx, cancel := context.WithTimeout(sess.ctx, timeout)
 	defer cancel()
 	sess.indicate(ctx, "Read the page", "")
-	return sess.takeSnapshot(ctx)
+	snap, err := sess.takeSnapshot(ctx)
+	if err == nil {
+		sess.told = place{snap.URL, snap.Title}
+	}
+	return snap, err
 }
 
 // scrollEndJS scrolls an element's content to the end, as a person
