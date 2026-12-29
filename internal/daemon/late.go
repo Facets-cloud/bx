@@ -16,11 +16,11 @@ type place struct{ url, title string }
 // the last snapshot. A page without the watcher is a new one.
 const peekJS = `[location.href, document.title, (w => !w || w.dirty ? "changed" : "")(window[Symbol.for("bx.watch")])]`
 
-// late reports what the page did after the tab's last reply: a new place,
-// and the same change lines an action reports. It runs before the request,
-// so the request's own changes stay apart from these. A page where nothing
-// changed costs one small script call. A tab that is busy or shows a dialog
-// is left for the next request.
+// late reports what the page did after the tab's last reply: tabs it opened,
+// a new place, and the same change lines an action reports. It runs before
+// the request, so the request's own changes stay apart from these. A page
+// where nothing changed costs one small script call and a list of the tabs.
+// A tab that is busy or shows a dialog is left for the next request.
 func (s *server) late(tab string) []string {
 	s.mu.Lock()
 	sess := s.sessions[target.ID(tab)]
@@ -39,11 +39,15 @@ func (s *server) late(tab string) []string {
 		return nil
 	}
 	now := place{v[0], stripTakeover(v[1])}
-	out := moved(sess.told, now)
+	var tabs []string
+	for _, id := range s.newTabs(sess) {
+		tabs = append(tabs, "opened new tab "+id)
+	}
+	out := append(tabs, moved(sess.told, now)...)
 	if sess.snap != nil && (v[2] != "" || now.url != sess.told.url) {
 		loader := sess.loaderID(ctx)
 		if loader == "" {
-			return nil
+			return tabs
 		}
 		old, fresh := sess.snap, loader != sess.refLoader
 		if fresh {
@@ -56,7 +60,7 @@ func (s *server) late(tab string) []string {
 			if fresh {
 				sess.refLoader = "" // still a new page to the next request
 			}
-			return nil
+			return tabs
 		}
 		if fresh {
 			out = append(out, screen("new page loaded, earlier refs are gone; what you can act on now:", snap)...)

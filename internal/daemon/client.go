@@ -38,6 +38,9 @@ type Request struct {
 	// Late gets what the page did after the tab's last reply, if anything,
 	// before Call returns, whether the request itself worked or not.
 	Late func([]string) `json:"-"`
+	// ReadsLate tells the daemon that Late is set. An older client leaves it
+	// out, and gets late changes in its next action's changes, as before.
+	ReadsLate bool `json:"reads_late,omitempty"`
 }
 
 // Response is the daemon's answer. Code is an exit code when Error is set.
@@ -97,6 +100,7 @@ func Call(browser string, req Request, out any, start bool) error {
 	for k, v := range howToWork() {
 		req.Args[k] = v
 	}
+	req.ReadsLate = req.Late != nil
 	sock, lock, log, err := paths(browser)
 	if err != nil {
 		return err

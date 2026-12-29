@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/chromedp/cdproto/accessibility"
 	"regexp"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -43,6 +44,7 @@ type tabSession struct {
 	refLoader cdp.LoaderID // the document those refs belong to
 	snap      []SnapNode   // the latest snapshot, for the changes an action reports
 	told      place        // where the agent was last told the tab is, see late
+	opened    []string     // the tabs it opened that the agent was told of, or that were there before bx, see newTabs
 	pointer   *[2]float64  // where bx's on-page pointer last stood, to carry it across pages
 	fast      atomic.Bool  // full pace, the default; false when the request asked for human pace (pace human)
 	keyTyping atomic.Bool  // the current request asked to type key by key (BX_TYPING=keys)
@@ -89,6 +91,7 @@ func (s *server) session(id string) (*tabSession, error) {
 	if err != nil {
 		return nil, err
 	}
+	sess.opened, _ = s.openedBy(sess.id)
 	s.mu.Lock()
 	s.sessions[info.TargetID] = sess
 	s.mu.Unlock()
@@ -214,7 +217,6 @@ func (s *server) act(sess *tabSession, timeout time.Duration, fn func(ctx contex
 	sess.dmu.Unlock()
 	defer func() { sess.dmu.Lock(); sess.interrupt = nil; sess.dmu.Unlock() }()
 
-	before := s.openedBy(sess.id, nil)
 	main, loader := sess.mainFrame(actx)
 	l := sess.countLoads(actx, main)
 	_, _ = chromedp.Run(actx, chromedp.Evaluate[chromedp.Void](watchJS+".act()")) // before the action, so an instant effect is seen
@@ -234,7 +236,7 @@ func (s *server) act(sess *tabSession, timeout time.Duration, fn func(ctx contex
 	if errors.Is(context.Cause(actx), errDialog) {
 		return ActResult{NewTabs: []string{}, Dialog: sess.pendingDialog()}, nil
 	}
-	r := ActResult{NewTabs: s.openedBy(sess.id, before)}
+	r := ActResult{NewTabs: s.newTabs(sess)}
 	r.Navigated = sess.loaderID(actx) != loader
 	r.URL, r.Title = sess.location(actx)
 	sess.told = place{r.URL, r.Title}
@@ -244,20 +246,39 @@ func (s *server) act(sess *tabSession, timeout time.Duration, fn func(ctx contex
 	return r, nil
 }
 
-// openedBy lists page targets opened by tab id, leaving out those in skip.
-func (s *server) openedBy(id target.ID, skip []string) []string {
+// openedBy lists page targets opened by tab id.
+func (s *server) openedBy(id target.ID) ([]string, error) {
 	all, err := chromedp.Targets(s.ctx)
 	if err != nil {
-		return nil
+		return nil, err
 	}
-	seen := map[string]bool{}
-	for _, k := range skip {
-		seen[k] = true
-	}
-	out := []string{}
+	var out []string
 	for _, t := range all {
-		if t.Type == "page" && t.OpenerID == id && !seen[string(t.TargetID)] {
+		if t.Type == "page" && t.OpenerID == id {
 			out = append(out, string(t.TargetID))
+		}
+	}
+	return out, nil
+}
+
+// newTabs lists the tabs sess opened that the agent hasn't been told of, and
+// counts them as told. The caller holds sess.mu.
+func (s *server) newTabs(sess *tabSession) []string {
+	all, err := s.openedBy(sess.id)
+	if err != nil {
+		return []string{}
+	}
+	out := missing(all, sess.opened)
+	sess.opened = all
+	return out
+}
+
+// missing returns what all has and told doesn't.
+func missing(all, told []string) []string {
+	out := []string{}
+	for _, id := range all {
+		if !slices.Contains(told, id) {
+			out = append(out, id)
 		}
 	}
 	return out

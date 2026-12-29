@@ -160,7 +160,7 @@ func (s *server) handle(conn net.Conn) {
 	began, title := time.Now(), s.taskTitle(req.Args["session"])
 	req.names = s.refNames(req.Args["tab"])
 	var since []string
-	if tab := req.Args["tab"]; tab != "" && req.Op != "close" {
+	if tab := req.Args["tab"]; tab != "" && req.ReadsLate && req.Op != "close" {
 		since = s.late(tab)
 	}
 	data, err := s.dispatch(req)

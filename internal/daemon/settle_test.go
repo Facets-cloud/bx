@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"testing"
@@ -114,5 +115,30 @@ func oneButton(name string, id cdp.BackendNodeID) []*accessibility.Node {
 	return []*accessibility.Node{
 		{NodeID: "1", Role: axv("RootWebArea"), ChildIDs: []accessibility.NodeID{"2"}},
 		{NodeID: "2", ParentID: "1", Role: axv("button"), Name: axv(name), BackendDOMNodeID: id},
+	}
+}
+
+func TestMissing(t *testing.T) {
+	if got := missing([]string{"a", "b", "c"}, []string{"b", "gone"}); !slices.Equal(got, []string{"a", "c"}) {
+		t.Errorf("got %v", got)
+	}
+	if got := missing([]string{"a"}, []string{"a"}); got == nil || len(got) != 0 {
+		t.Errorf("want an empty list, not null, got %#v", got)
+	}
+}
+
+// The daemon takes late changes off the next action's only for a client that
+// says it reads them: an older one sends no such field.
+func TestReadsLateOnTheWire(t *testing.T) {
+	var old, now Request
+	if err := json.Unmarshal([]byte(`{"op":"eval","args":{"tab":"T"}}`), &old); err != nil || old.ReadsLate {
+		t.Errorf("an older client's request reads late: %v %v", old.ReadsLate, err)
+	}
+	b, err := json.Marshal(Request{Op: "eval", Late: func([]string) {}, ReadsLate: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(b, &now); err != nil || !now.ReadsLate {
+		t.Errorf("lost on the wire: %s %v", b, err)
 	}
 }
