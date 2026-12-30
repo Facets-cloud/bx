@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Facets-cloud/bx/internal/daemon"
 	"github.com/Facets-cloud/bx/internal/exit"
 )
 
@@ -37,6 +38,36 @@ func TestLateLinesInCLIOutput(t *testing.T) {
 		}
 		if strings.TrimSpace(got) != c.stdout || strings.TrimSpace(gotErr) != c.stderr {
 			t.Errorf("%s:\nstdout %q\nstderr %q", c.name, got, gotErr)
+		}
+	}
+}
+
+func TestWaitPrintsWhatChanged(t *testing.T) {
+	r := daemon.Waited{OK: true, Changes: []string{`+ e9 StaticText "Saved #42"`}}
+	for _, c := range []struct {
+		name           string
+		json, quiet    bool
+		r              daemon.Waited
+		stdout, stderr string
+	}{
+		{"text", false, false, r, "condition met\n  + e9 StaticText \"Saved #42\"\n", ""},
+		{"json", true, false, r, `{
+  "changes": [
+    "+ e9 StaticText \"Saved #42\""
+  ],
+  "message": "condition met",
+  "ok": true
+}
+`, ""},
+		{"quiet", false, true, r, "", `{"since_last_reply":["+ e9 StaticText \"Saved #42\""]}` + "\n"},
+		{"nothing changed", false, false, daemon.Waited{OK: true}, "condition met\n", ""},
+	} {
+		var stdout, stderr strings.Builder
+		o := out{json: c.json, quiet: c.quiet, w: &stdout, errw: &stderr, late: &lateLines{}}
+		printWait(o, c.r)
+		o.flushLate()
+		if stdout.String() != c.stdout || stderr.String() != c.stderr {
+			t.Errorf("%s:\nstdout %q\nstderr %q", c.name, stdout.String(), stderr.String())
 		}
 	}
 }

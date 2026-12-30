@@ -7,6 +7,7 @@ import (
 
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/page"
+	"github.com/chromedp/cdproto/target"
 	"github.com/chromedp/chromedp"
 )
 
@@ -31,16 +32,17 @@ type pageState struct {
 // seen or, when nothing shows, after minWait and once the page is quiet. A
 // navigation is waited for until it has loaded. With patient it never takes
 // the short way: a batch step must not start before the last one's effect,
-// and what comes first may be only a "Saving...".
-func settle(ctx context.Context, patient bool, read func() (pageState, error), l *loads) {
-	start := time.Now()
+// and what comes first may be only a "Saving...". start is when the action
+// ended. It reports whether it took the short way, so the caller can have
+// the rest of the wait done before the next request (see finishLater).
+func settle(ctx context.Context, start time.Time, patient bool, read func() (pageState, error), l *loads) bool {
 	loaded := start // when the page last stopped loading
 	for ; ctx.Err() == nil; time.Sleep(pollEvery) {
 		st, err := read()
 		now := time.Now()
 		if l.started.Load() > 0 && (err != nil || !st.Ready || l.started.Load() > l.stopped.Load()) {
 			if now.Sub(start) >= maxWait {
-				return // still loading: late reports the rest
+				return false // still loading: late reports the rest
 			}
 			loaded = now
 			continue
@@ -48,13 +50,49 @@ func settle(ctx context.Context, patient bool, read func() (pageState, error), l
 		quiet := time.Duration(st.Quiet * float64(time.Millisecond))
 		switch {
 		case now.Sub(loaded) >= maxWait:
-			return
+			return false
 		case err != nil: // the document is being replaced
 		case !patient && l.started.Load() == 0 && st.Seen && !st.Pending && quiet >= seenQuiet:
-			return
+			return true
 		case now.Sub(start) >= minWait && now.Sub(loaded) >= fullQuiet && quiet >= fullQuiet:
-			return
+			return false
 		}
+	}
+	return false
+}
+
+// finishLater runs the rest of a wait that a reply cut short. The reply goes
+// out meanwhile; the next request on the tab waits for it to end (see
+// waitOut), so a second click can't land on a page still showing
+// "Loading...". A request that comes after it ended pays nothing.
+func (sess *tabSession) finishLater(wait func()) {
+	done := make(chan struct{})
+	sess.dmu.Lock()
+	sess.rest = done
+	sess.dmu.Unlock()
+	go func() {
+		defer close(done)
+		wait()
+	}()
+}
+
+// waitOut waits until the last action has had its full wait.
+func (sess *tabSession) waitOut() {
+	sess.dmu.Lock()
+	rest := sess.rest
+	sess.dmu.Unlock()
+	if rest != nil {
+		<-rest
+	}
+}
+
+// waitOut is the session's waitOut for tab id, if bx is attached to it.
+func (s *server) waitOut(id string) {
+	s.mu.Lock()
+	sess := s.sessions[target.ID(id)]
+	s.mu.Unlock()
+	if sess != nil {
+		sess.waitOut()
 	}
 }
 
@@ -100,36 +138,41 @@ func (sess *tabSession) pageState(ctx context.Context) (pageState, error) {
 //     value or state. A class or style change, a disabled button or an empty
 //     element (a ripple, a spinner) often comes before the real effect, so
 //     those only restart the quiet time;
-//   - between replies, whether anything changed (dirty). It stops observing
-//     at the first change, so a page bx has left alone pays nothing more.
+//   - between replies, whether anything changed (dirty): "changed", or "new"
+//     for a document no snapshot was taken of. It stops observing at the
+//     first change after the action's full wait (calm, with the times settle
+//     uses), so a page bx has left alone pays nothing more.
 //
 // bx's own elements, and the head, where bx marks the title and the icon,
 // don't count; late compares the title itself.
 const watchJS = `(() => {
 	const K = Symbol.for("bx.watch");
 	if (window[K]) return window[K];
-	const w = window[K] = {dirty: false};
+	const w = window[K] = {dirty: "new"};
 	let acting = false, input = false, seen = false, leaving = null, going = false, last = performance.now();
+	let from = 0, polled = false, calm = true; // when the action ended, and whether the page went quiet after it
 	const OWN = /^(BX-|SCRIPT$)/, CONTROL = "input,button,select,textarea,img,canvas,video,iframe";
 	const STATE = /^(hidden|open|value|checked|selected|aria-(expanded|checked|selected|pressed|invalid|current|valuenow|label))$/;
 	const shows = n => n.nodeType === 3 ? n.data.trim() !== "" :
 		n.nodeType === 1 && !/^(STYLE|LINK|META|TEMPLATE|NOSCRIPT)$/.test(n.nodeName) &&
 		(n.textContent.trim() !== "" || n.matches(CONTROL) || !!n.querySelector(CONTROL));
 	const note = (records, main) => {
+		const now = performance.now();
+		if ((now >= from + 200 && now - last >= 100) || now >= from + 3000) calm = true;
 		for (const r of records) {
 			const t = r.target.nodeType === 1 ? r.target : r.target.parentElement;
 			const nodes = [...r.addedNodes, ...r.removedNodes];
 			if (t && (OWN.test(t.nodeName) || t.closest("head"))) continue;
 			if (r.type === "childList" && nodes.every(n => OWN.test(n.nodeName))) continue;
-			w.dirty = true;
-			if (main) last = performance.now();
+			w.dirty = w.dirty || "changed";
+			if (main) last = now;
 			if (input && !seen && (!t || t.checkVisibility()) && (r.type === "characterData" ||
 				(r.type === "attributes" ? STATE.test(r.attributeName) : nodes.some(shows)))) {
 				seen = true;
-				last = performance.now();
+				last = now;
 			}
 		}
-		if (w.dirty && !acting) for (const o of [top, deep]) o.disconnect();
+		if (w.dirty && !acting && calm) for (const o of [top, deep]) o.disconnect();
 	};
 	const top = new MutationObserver(r => note(r, true)), deep = new MutationObserver(r => note(r, false));
 	const observe = () => {
@@ -151,7 +194,7 @@ const watchJS = `(() => {
 		note(deep.takeRecords(), false);
 		input = true;
 		seen = e.type === "input"; // the field shows its new value
-		if (seen) { w.dirty = true; last = performance.now(); }
+		if (seen) { w.dirty = w.dirty || "changed"; last = performance.now(); }
 		if (e.type === "submit" || (e.type === "click" && e.composedPath().some(n => n.matches && n.matches("a[href], area[href]")))) leaving = e;
 	};
 	for (const t of ["click", "input", "keydown", "submit"]) addEventListener(t, on, {capture: true, passive: true});
@@ -159,9 +202,13 @@ const watchJS = `(() => {
 		leaving = null;
 		if (!e.destination.sameDocument) going = true;
 	});
-	w.act = () => { acting = true; input = seen = going = false; leaving = null; observe(); };
+	addEventListener("pagehide", () => { w.dirty = "new"; }); // going back can bring this document back
+	w.act = () => { acting = true; input = seen = going = polled = calm = false; leaving = null; from = performance.now(); observe(); };
 	w.arm = () => { acting = w.dirty = false; observe(); };
-	w.state = () => ({seen, pending: going || (!!leaving && !leaving.defaultPrevented),
-		quiet: performance.now() - last, ready: document.readyState === "complete"});
+	w.state = () => {
+		if (!polled) { polled = true; from = performance.now(); } // settle has just begun
+		return {seen, pending: going || (!!leaving && !leaving.defaultPrevented),
+			quiet: performance.now() - last, ready: document.readyState === "complete"};
+	};
 	return w;
 })()`

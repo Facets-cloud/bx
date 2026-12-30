@@ -38,12 +38,14 @@ type tabSession struct {
 
 	dmu       sync.Mutex
 	dialog    *Dialog
-	interrupt context.CancelCauseFunc // ends the running action when a dialog opens
+	interrupt context.CancelCauseFunc // ends the last action's wait when a dialog opens
+	rest      chan struct{}           // closed once the last action has had its full wait, see finishLater
 
 	refs      refState     // refs of the latest snapshot
 	refLoader cdp.LoaderID // the document those refs belong to
 	snap      []SnapNode   // the latest snapshot, for the changes an action reports
 	told      place        // where the agent was last told the tab is, see late
+	hinted    bool         // a read said the page changed since snap, without the list, see late
 	opened    []string     // the tabs it opened that the agent was told of, or that were there before bx, see newTabs
 	pointer   *[2]float64  // where bx's on-page pointer last stood, to carry it across pages
 	fast      atomic.Bool  // full pace, the default; false when the request asked for human pace (pace human)
@@ -205,17 +207,18 @@ type ActResult struct {
 
 // act runs an action, then waits for its effect (see settle): what it
 // changed on the page, or the page it led to. A dialog that opens ends the
-// wait and is reported. What the page does later, late reports.
+// wait and is reported. When the effect shows early the reply doesn't wait in
+// full, but the next request does. What the page does later, late reports.
 func (s *server) act(sess *tabSession, timeout time.Duration, fn func(ctx context.Context) error) (ActResult, error) {
 	if err := sess.errIfDialog(); err != nil {
 		return ActResult{}, unsent(err)
 	}
 	actx, interrupt := context.WithCancelCause(sess.ctx)
-	defer interrupt(nil)
+	stop := func() { interrupt(nil) }
+	defer func() { stop() }()
 	sess.dmu.Lock()
 	sess.interrupt = interrupt
 	sess.dmu.Unlock()
-	defer func() { sess.dmu.Lock(); sess.interrupt = nil; sess.dmu.Unlock() }()
 
 	main, loader := sess.mainFrame(actx)
 	l := sess.countLoads(actx, main)
@@ -231,8 +234,9 @@ func (s *server) act(sess *tabSession, timeout time.Duration, fn func(ctx contex
 		return ActResult{}, err
 	}
 	sctx, cancel := context.WithTimeout(actx, 2*maxWait+time.Second) // a page that hangs answers no poll
-	settle(sctx, sess.patient.Load(), func() (pageState, error) { return sess.pageState(sctx) }, l)
-	cancel()
+	ended, poll := time.Now(), func() (pageState, error) { return sess.pageState(sctx) }
+	stop = func() { cancel(); interrupt(nil) }
+	cut := settle(sctx, ended, sess.patient.Load(), poll, l)
 	if errors.Is(context.Cause(actx), errDialog) {
 		return ActResult{NewTabs: []string{}, Dialog: sess.pendingDialog()}, nil
 	}
@@ -242,6 +246,14 @@ func (s *server) act(sess *tabSession, timeout time.Duration, fn func(ctx contex
 	sess.told = place{r.URL, r.Title}
 	if r.Navigated {
 		sess.say(actx, "Page loaded") // the new page has no pointer until bx draws it again
+	}
+	if cut {
+		end := stop
+		stop = func() {} // the wait goes on after the reply
+		sess.finishLater(func() {
+			defer end()
+			settle(sctx, ended, true, poll, l)
+		})
 	}
 	return r, nil
 }

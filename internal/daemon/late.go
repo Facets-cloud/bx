@@ -14,14 +14,37 @@ type place struct{ url, title string }
 
 // peekJS reads the page's place, and whether anything changed on it since
 // the last snapshot. A page without the watcher is a new one.
-const peekJS = `[location.href, document.title, (w => !w || w.dirty ? "changed" : "")(window[Symbol.for("bx.watch")])]`
+const peekJS = `[location.href, document.title, (w => w ? w.dirty || "" : "new")(window[Symbol.for("bx.watch")])]`
+
+// listOps get the full list of late changes. The other ops only read, or
+// change nothing on the page: a snapshot for each would make an eval on a
+// page that never rests slow, and its reply long.
+var listOps = map[string]bool{
+	"click": true, "hover": true, "drag": true, "fill": true, "type": true, "batch": true, "key": true,
+	"upload": true, "download": true, "mouse": true, "goto": true, "snapshot": true, "wait": true,
+}
+
+const changedLine = "the page changed: the next action or snapshot lists how"
+
+// lateHow says how a reply to op reports a late change: state is what the
+// watcher says ("", "changed" or "new"), went that the URL changed, hinted
+// that a read said so since the last snapshot. A new page is always listed,
+// since the refs the agent has are gone.
+func lateHow(op, state string, went, hinted bool) (list, hint bool) {
+	if listOps[op] || state == "new" {
+		return state != "" || went, false
+	}
+	return false, state != "" && !hinted
+}
 
 // late reports what the page did after the tab's last reply: tabs it opened,
-// a new place, and the same change lines an action reports. It runs before
-// the request, so the request's own changes stay apart from these. A page
-// where nothing changed costs one small script call and a list of the tabs.
+// a new place, and the same change lines an action reports, or for a read one
+// line saying the page changed, with the list still owed. It runs before
+// the request, so the request's own changes stay apart from these; for a wait
+// it runs after, as what the wait reports. A page where nothing changed costs
+// one small script call and a list of the tabs.
 // A tab that is busy or shows a dialog is left for the next request.
-func (s *server) late(tab string) []string {
+func (s *server) late(tab, op string) []string {
 	s.mu.Lock()
 	sess := s.sessions[target.ID(tab)]
 	s.mu.Unlock()
@@ -44,7 +67,11 @@ func (s *server) late(tab string) []string {
 		tabs = append(tabs, "opened new tab "+id)
 	}
 	out := append(tabs, moved(sess.told, now)...)
-	if sess.snap != nil && (v[2] != "" || now.url != sess.told.url) {
+	list, hint := lateHow(op, v[2], now.url != sess.told.url, sess.hinted)
+	if sess.snap != nil && hint {
+		out, sess.hinted = append(out, changedLine), true
+	}
+	if sess.snap != nil && list {
 		loader := sess.loaderID(ctx)
 		if loader == "" {
 			return tabs
@@ -63,10 +90,10 @@ func (s *server) late(tab string) []string {
 			return tabs
 		}
 		if fresh {
-			out = append(out, screen("new page loaded, earlier refs are gone; what you can act on now:", snap)...)
+			out = append(out, capped(screen("new page loaded, earlier refs are gone; what you can act on now:", snap))...)
 		} else {
 			sess.refs.keep(refs)
-			out = append(out, changeLines(old, snap)...)
+			out = append(out, capped(changeLines(old, snap))...)
 		}
 	}
 	sess.told = now

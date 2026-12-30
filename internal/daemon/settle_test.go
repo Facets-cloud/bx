@@ -11,6 +11,7 @@ import (
 
 	"github.com/chromedp/cdproto/accessibility"
 	"github.com/chromedp/cdproto/cdp"
+	"github.com/chromedp/cdproto/target"
 )
 
 // fakePage is a page that changes at set times after the action.
@@ -44,7 +45,7 @@ func TestSettle(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				began, l := time.Now(), &loads{}
-				settle(t.Context(), c.patient, func() (pageState, error) {
+				settle(t.Context(), began, c.patient, func() (pageState, error) {
 					at, last := time.Since(began), time.Duration(0)
 					if c.page.change >= 0 && at >= c.page.change {
 						last = c.page.change
@@ -73,18 +74,107 @@ func TestSettle(t *testing.T) {
 func TestSettleEnds(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		began := time.Now()
-		settle(t.Context(), false, func() (pageState, error) { return pageState{Ready: true}, nil }, &loads{}) // never quiet
+		settle(t.Context(), began, false, func() (pageState, error) { return pageState{Ready: true}, nil }, &loads{}) // never quiet
 		if took := time.Since(began); took < maxWait || took > maxWait+pollEvery {
 			t.Errorf("a page that never goes quiet took %s", took)
 		}
 		ctx, cancel := context.WithCancel(t.Context()) // a dialog opened
 		cancel()
 		began = time.Now()
-		settle(ctx, false, func() (pageState, error) { return pageState{}, ctx.Err() }, &loads{})
+		settle(ctx, began, false, func() (pageState, error) { return pageState{}, ctx.Err() }, &loads{})
 		if time.Since(began) != 0 {
 			t.Error("kept waiting after the action was interrupted")
 		}
 	})
+}
+
+// "Loading..." shows at once and the next step at 130ms. The reply goes out on
+// the first; a request right after it waits for the second, as long as the
+// action would have waited in full, and one that comes later doesn't wait.
+func TestNextRequestFinishesTheWait(t *testing.T) {
+	const ms = time.Millisecond
+	for _, c := range []struct {
+		name         string
+		think        time.Duration
+		loads        bool // the next step is a new page, loaded at 600ms
+		lo, hi, owes time.Duration
+	}{
+		{"right after", 0, false, 230 * ms, 250 * ms, 200 * ms},
+		{"later", time.Second, false, time.Second, 1100 * ms, 0},
+		{"a load that starts at 130ms", 0, true, 700 * ms, 720 * ms, 700 * ms},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			began, l, sess := time.Now(), &loads{}, &tabSession{}
+			page := func() (pageState, error) {
+				at, last := time.Since(began), time.Duration(0)
+				if at >= 130*ms {
+					last = 130 * ms
+					if c.loads {
+						l.started.Store(1)
+						if at < 600*ms {
+							return pageState{}, errors.New("the document is being replaced")
+						}
+						l.stopped.Store(1)
+						last = 600 * ms
+					}
+				}
+				return pageState{Seen: true, Quiet: float64((at - last) / ms), Ready: true}, nil
+			}
+			if !settle(t.Context(), began, false, page, l) || time.Since(began) > 70*ms {
+				t.Fatalf("%s: no early reply, after %s", c.name, time.Since(began))
+			}
+			sess.finishLater(func() { settle(t.Context(), began, true, page, l) })
+			time.Sleep(c.think)
+			asked := time.Now()
+			s := &server{sessions: map[target.ID]*tabSession{"T": sess}}
+			s.waitOut("T")
+			if at := time.Since(began); at < c.lo || at > c.hi {
+				t.Errorf("%s: went on at %s, want %s to %s", c.name, at, c.lo, c.hi)
+			}
+			if waited := time.Since(asked); waited > c.owes {
+				t.Errorf("%s: waited %s, want at most %s", c.name, waited, c.owes)
+			}
+			s.waitOut("other") // a tab bx isn't on
+		})
+	}
+}
+
+// A read says once that the page changed, and leaves the list to the next
+// action, snapshot or wait. A new page is listed at once.
+func TestLateHow(t *testing.T) {
+	for _, c := range []struct {
+		op, state    string
+		went, hinted bool
+		list, hint   bool
+	}{
+		{"eval", "changed", false, false, false, true},
+		{"eval", "changed", false, true, false, false},
+		{"eval", "changed", true, false, false, true},
+		{"eval", "new", true, true, true, false},
+		{"eval", "", false, false, false, false},
+		{"screenshot", "changed", false, false, false, true},
+		{"click", "changed", false, true, true, false},
+		{"snapshot", "changed", false, true, true, false},
+		{"wait", "changed", false, false, true, false},
+		{"click", "", true, false, true, false},
+		{"click", "", false, false, false, false},
+	} {
+		if list, hint := lateHow(c.op, c.state, c.went, c.hinted); list != c.list || hint != c.hint {
+			t.Errorf("%+v: got list %v, hint %v", c, list, hint)
+		}
+	}
+}
+
+func TestCapped(t *testing.T) {
+	lines := slices.Repeat([]string{"+ e1 button"}, maxChanges)
+	if got := capped(lines); !slices.Equal(got, lines) {
+		t.Errorf("%d lines became %d", len(lines), len(got))
+	}
+	long := append(slices.Clone(lines), "x", "y", "z")
+	got := capped(long)
+	if len(got) != maxChanges+1 || got[maxChanges] != "… 3 more lines left out: take a snapshot to see the whole page" || long[maxChanges] != "x" {
+		t.Errorf("got %d lines ending %q; the input now has %q", len(got), got[len(got)-1], long[maxChanges])
+	}
 }
 
 func TestMoved(t *testing.T) {

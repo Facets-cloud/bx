@@ -27,7 +27,7 @@ func (sess *tabSession) takeSnapshot(ctx context.Context) (Snapshot, error) {
 		prev = refState{} // a new document: number from e1 again
 	}
 	nodes, refs := buildSnapshot(tree.Nodes, prev, sess.frameTrees(ctx)...)
-	sess.refs, sess.refLoader, sess.snap = refs, loader, nodes
+	sess.refs, sess.refLoader, sess.snap, sess.hinted = refs, loader, nodes, false
 	named := make(map[string]string, len(nodes))
 	for _, n := range nodes {
 		if n.Ref != "" {
@@ -39,18 +39,27 @@ func (sess *tabSession) takeSnapshot(ctx context.Context) (Snapshot, error) {
 	return Snapshot{URL: url, Title: title, Nodes: nodes}, nil
 }
 
-// maxChanges caps the change lines an action reports.
+// maxChanges caps the change lines an action reports, and the lines late does.
 const maxChanges = 40
+
+// capped keeps the first maxChanges lines, and says how many it left out.
+func capped(lines []string) []string {
+	if len(lines) <= maxChanges {
+		return lines
+	}
+	return append(lines[:maxChanges:maxChanges], fmt.Sprintf("… %d more lines left out: take a snapshot to see the whole page", len(lines)-maxChanges))
+}
 
 // changes reports what an action changed on the page since the tab's last
 // snapshot: elements added (+), removed (-) and changed (~). When there is
 // nothing to compare with (no snapshot yet, or a new document) or the diff
 // would be long, it returns the interactive snapshot instead.
 func (s *server) changes(id string) []string {
-	sess, err := s.lockSession(id)
+	sess, err := s.session(id)
 	if err != nil {
 		return nil
 	}
+	sess.mu.Lock() // not lockSession: the reply doesn't wait for the rest of the action's wait
 	defer sess.mu.Unlock()
 	if sess.pendingDialog() != nil {
 		return nil

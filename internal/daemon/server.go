@@ -164,10 +164,24 @@ func (s *server) handle(conn net.Conn) {
 	began, title := time.Now(), s.taskTitle(req.Args["session"])
 	req.names = s.refNames(req.Args["tab"])
 	var since []string
-	if tab := req.Args["tab"]; tab != "" && req.ReadsLate && req.Op != "close" {
-		since = s.late(tab)
+	tab := req.Args["tab"]
+	if tab != "" {
+		s.waitOut(tab)
+	}
+	late := tab != "" && req.ReadsLate && req.Op != "close"
+	if late && req.Op != "wait" {
+		since = s.late(tab, req.Op)
 	}
 	data, err := s.dispatch(req)
+	if late && req.Op == "wait" {
+		// What changed is what the wait was for: its result, or on an error
+		// what the page did instead.
+		if lines := s.late(tab, req.Op); err != nil {
+			since = lines
+		} else {
+			data = Waited{OK: true, Changes: lines}
+		}
+	}
 	took := time.Since(began)
 	if title == "" || req.Op == "start" {
 		title = s.taskTitle(req.Args["session"]) // set by this request

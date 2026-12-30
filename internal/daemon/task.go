@@ -204,6 +204,7 @@ func (s *server) closeTabs(ids []target.ID) []Tab {
 			}
 			continue
 		}
+		s.waitOut(tab.ID) // a click just before may still be sending its request
 		s.dropSession(id)
 		if s.closeTarget(id) == nil {
 			closed = append(closed, tab)

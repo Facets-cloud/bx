@@ -126,9 +126,11 @@ in the tab's own page first. To run a script inside a frame, pass the
    value="India"`). Validation errors show up there too. Refs stay the same
    while an element stays on the page, so you rarely need a new snapshot.
    What the page did after that reply (a slow save, a late redirect) comes
-   first in your next reply on the tab, whatever the command, under `since
-   the last reply:` (`since_last_reply` in JSON). Its refs work. To see a
-   slow result now, use `bx wait`.
+   first in the reply to your next action or snapshot on the tab, under
+   `since the last reply:` (`since_last_reply` in JSON). Its refs work. A
+   read, such as `bx eval`, only says that the page changed. To see a slow
+   result now, use `bx wait`: it reports `changes` too. Long lists stop at
+   40 lines and say so.
 4. Take a new snapshot after a navigation or a big page change. A ref from
    an old snapshot fails with exit 1 and says so.
 

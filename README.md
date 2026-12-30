@@ -69,10 +69,14 @@ hasn't seen yet. bx answers an action as soon as its effect shows on the
 page, or once a navigation it started has loaded, and returns only what
 changed: `+` added, `-` removed, `~` changed. When nothing shows, it waits at
 least 200 ms and for the page to go quiet. After a new page it returns the
-new screen instead. What the page does after that comes first in the next
-reply on the tab, whatever the command, under `since the last reply:`
-(`since_last_reply` in JSON). Refs stay the same while an element stays on
-the page, so the agent rarely needs a second snapshot.
+new screen instead. A command sent right after a fast answer first waits out
+those 200 ms and the quiet (3 s at most), so it doesn't act on a "Loading...".
+What the page does later comes first in the reply to the
+next action or snapshot on the tab, under `since the last reply:`
+(`since_last_reply` in JSON); a read, such as `eval`, only says that the page
+changed. `bx wait` returns what changed while it waited. Refs stay the same
+while an element stays on the page, so the agent rarely needs a second
+snapshot.
 
 Measured:
 

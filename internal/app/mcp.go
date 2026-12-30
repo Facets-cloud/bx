@@ -156,7 +156,8 @@ const mcpInstructions = `bx drives the user's own running browser, in a named pr
 	`which waits up to 10s to appear), or a CSS selector. Work in few calls: once you understand the page, send the steps as one batch; ` +
 	`role and name let one batch go across screens. Every tool also takes browser (default: the user's) and the waiting ones a timeout (default 30s). ` +
 	`Each action reports changes; after a big change it returns the new screen, so you rarely need another snapshot. ` +
-	`What the page did after a reply comes first in the next reply on that tab, under "since the last reply:"; use wait to see a slow result now. ` +
+	`What the page did after a reply comes first in the next action's or snapshot's reply on that tab, under "since the last reply:"; ` +
+	`a read, such as eval, only says that the page changed. To see a slow result now, use wait: it returns what changed. ` +
 	`Get data out with one eval that returns only the fields you need. Begin a browser task with start (a short title), and when it is finished call done once with a short summary. Ask the user before submitting forms, sending messages, ` +
 	`buying or deleting. The first call after the browser starts makes it ask the user to Allow. ` +
 	`To debug a page, use console and network (pass since with the last id you saw, to see only what an action caused), ` +
@@ -400,7 +401,7 @@ func readTools() []mcpTool {
 				"frame": str("Ref of an Iframe line in the snapshot: run the script in the page that frame shows. Default: the tab's own page.")},
 			[]string{"tab", "script"},
 			map[string]string{"tab": "tab", "script": "script", "frame": "frame"}),
-		opTool("wait", "Wait until text appears, or an element is visible (or, with gone, is not).", "wait",
+		opTool("wait", "Wait until text appears, or an element is visible (or, with gone, is not). Returns what changed on the page since the tab's last reply, once the tab has a snapshot.", "wait",
 			map[string]any{"tab": tab, "text": str("Text to wait for."), "selector": el, "gone": boolean("Wait for it to disappear."), "timeout": waitArg},
 			[]string{"tab"}, map[string]string{"tab": "tab", "text": "text", "selector": "selector", "gone": "gone"}),
 		opTool("console", "The tab's console messages, uncaught exceptions and failed loads, with where they came from. "+

@@ -266,13 +266,15 @@ func (s *server) read(id, el, format string, timeout time.Duration) (Content, er
 	return Content{Selector: el, Format: format, Content: v}, tabErr(err, "read", el, timeout)
 }
 
-// lockSession returns the tab's session with its lock held.
+// lockSession returns the tab's session with its lock held, after the full
+// wait of an action another request made meanwhile.
 func (s *server) lockSession(id string) (*tabSession, error) {
 	sess, err := s.session(id)
 	if err != nil {
 		return nil, err
 	}
 	sess.mu.Lock()
+	sess.waitOut()
 	return sess, nil
 }
 
