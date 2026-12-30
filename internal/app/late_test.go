@@ -22,6 +22,7 @@ func TestLateLinesInCLIOutput(t *testing.T) {
 		{"an eval's own object stays as it is", `{"a":1}`, `{"since_last_reply":["+ e9 button \"Next\""]}`, true, func(o out) { o.printJSON(json.RawMessage(`{"a":1}`)) }},
 		{"a list stays a list", `[1]`, `{"since_last_reply":["+ e9 button \"Next\""]}`, true, func(o out) { o.printJSON([]int{1}) }},
 		{"an error carries it", "", `{"code":1,"error":"no such element","since_last_reply":["+ e9 button \"Next\""]}`, true, func(o out) { o.fail(exit.New(exit.User, "no such element")) }},
+		{"an error carries it and retry", "", `{"code":1,"error":"gone","retry":"safe","since_last_reply":["+ e9 button \"Next\""]}`, true, func(o out) { o.fail(&exit.Error{Code: exit.User, Msg: "gone", Retry: exit.RetrySafe}) }},
 		{"text starts with it", "since the last reply:\n  + e9 button \"Next\"\nclicked", "", false, func(o out) { o.done("clicked") }},
 	}
 	for _, c := range cases {

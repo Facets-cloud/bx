@@ -208,7 +208,7 @@ type ActResult struct {
 // wait and is reported. What the page does later, late reports.
 func (s *server) act(sess *tabSession, timeout time.Duration, fn func(ctx context.Context) error) (ActResult, error) {
 	if err := sess.errIfDialog(); err != nil {
-		return ActResult{}, err
+		return ActResult{}, unsent(err)
 	}
 	actx, interrupt := context.WithCancelCause(sess.ctx)
 	defer interrupt(nil)

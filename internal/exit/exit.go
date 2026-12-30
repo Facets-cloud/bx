@@ -15,10 +15,23 @@ const (
 	Permission = 4 // Full Disk Access missing or Allow refused
 )
 
+// Retry values say whether a command that failed can run again as it is.
+const (
+	// RetrySafe: nothing reached the page, or the command only reads or
+	// sets something to a value, so running it twice ends the same way.
+	RetrySafe = "safe"
+	// RetryCheck: the command may have acted on the page before it failed,
+	// such as clicked or typed. Running it again could do it twice: look at
+	// the page first.
+	RetryCheck = "check"
+)
+
 // Error is an error with an exit code.
 type Error struct {
 	Code int
 	Msg  string
+	// Retry is RetrySafe, RetryCheck or "" when not known.
+	Retry string
 }
 
 func (e *Error) Error() string { return e.Msg }
@@ -39,4 +52,17 @@ func CodeOf(err error) int {
 		return e.Code
 	}
 	return Upstream
+}
+
+// RetryOf returns whether the command that failed with err can run again
+// as it is, or "" when that is not known. A validation error sent nothing.
+func RetryOf(err error) string {
+	var e *Error
+	if !errors.As(err, &e) {
+		return ""
+	}
+	if e.Retry == "" && e.Code == Validation {
+		return RetrySafe
+	}
+	return e.Retry
 }

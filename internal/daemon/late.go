@@ -49,7 +49,7 @@ func (s *server) late(tab string) []string {
 		if loader == "" {
 			return tabs
 		}
-		old, fresh := sess.snap, loader != sess.refLoader
+		old, refs, fresh := sess.snap, sess.refs, loader != sess.refLoader
 		if fresh {
 			// The request was written for the old page. Go on counting
 			// from its refs, so none of them names an element here.
@@ -65,11 +65,30 @@ func (s *server) late(tab string) []string {
 		if fresh {
 			out = append(out, screen("new page loaded, earlier refs are gone; what you can act on now:", snap)...)
 		} else {
+			sess.refs.keep(refs)
 			out = append(out, changeLines(old, snap)...)
 		}
 	}
 	sess.told = now
 	return out
+}
+
+// keep adds the refs of old that r lacks. The request was written before
+// the agent heard of the late change, and may name an element that is only
+// hidden now: a wait for it to go, or a click that still works.
+func (r refState) keep(old refState) {
+	for ref, id := range old.refs {
+		if _, ok := r.refs[ref]; ok {
+			continue
+		}
+		r.refs[ref] = id
+		if d, ok := old.in[ref]; ok {
+			r.in[ref] = d
+		}
+		if d, ok := old.shows[ref]; ok {
+			r.shows[ref] = d
+		}
+	}
 }
 
 // moved says how the tab's URL and title differ from what was last told.

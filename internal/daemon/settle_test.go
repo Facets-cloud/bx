@@ -111,6 +111,24 @@ func TestRefsGoOnAfterLateNavigation(t *testing.T) {
 	}
 }
 
+// A ref to an element a late change hid still names it, and only it.
+func TestRefsOfHiddenElementsStayAfterLateChange(t *testing.T) {
+	_, old := buildSnapshot(oneButton("Spinner", 10), refState{})
+	old.in["e1"], old.shows["e1"] = docKey{target: "F"}, docKey{target: "G"}
+	nodes, now := buildSnapshot(oneButton("Save", 20), old)
+	now.keep(old)
+	if nodes[0].Ref != "e2" || now.refs["e2"] != 20 || now.refs["e1"] != 10 {
+		t.Errorf("Save is %s, refs %v", nodes[0].Ref, now.refs)
+	}
+	if now.in["e1"].target != "F" || now.shows["e1"].target != "G" {
+		t.Errorf("e1 lost its frame: in %v, shows %v", now.in, now.shows)
+	}
+	now.keep(refState{refs: map[string]cdp.BackendNodeID{"e2": 99}})
+	if now.refs["e2"] != 20 {
+		t.Error("an old ref replaced a current one")
+	}
+}
+
 func oneButton(name string, id cdp.BackendNodeID) []*accessibility.Node {
 	return []*accessibility.Node{
 		{NodeID: "1", Role: axv("RootWebArea"), ChildIDs: []accessibility.NodeID{"2"}},

@@ -37,7 +37,8 @@ func skillTargets() []string {
 	return out
 }
 
-// claudePluginInstalled reports whether Claude Code has the bx plugin.
+// claudePluginInstalled reports whether Claude Code has a bx plugin, either
+// bx (the MCP server) or bx-cli (the command); both bring the skill.
 func claudePluginInstalled(home string) bool {
 	b, err := os.ReadFile(filepath.Join(home, ".claude", "plugins", "installed_plugins.json"))
 	if err != nil {
@@ -49,8 +50,9 @@ func claudePluginInstalled(home string) bool {
 	if json.Unmarshal(b, &f) != nil {
 		return false
 	}
-	_, ok := f.Plugins["bx@bx"]
-	return ok
+	_, mcp := f.Plugins["bx@bx"]
+	_, cli := f.Plugins["bx-cli@bx"]
+	return mcp || cli
 }
 
 func cmdSkillInstall(e env) error {
@@ -125,7 +127,7 @@ func versionCheck() check {
 	case err != nil:
 		c.Detail = Version + " (could not check for updates: " + err.Error() + ")"
 	case newer(latest, Version):
-		c.Detail = fmt.Sprintf("%s; %s is available: run bx update", Version, latest)
+		c.Detail = fmt.Sprintf("%s; %s is available: %s", Version, latest, updateHint())
 	default:
 		c.Detail = Version + " (latest is " + latest + ")"
 	}
@@ -179,6 +181,10 @@ func cmdUpdate(e env) error {
 	if viaNPM() && !e.a.has("check") {
 		// npm owns this binary; replacing it in place would confuse npm.
 		e.o.done("bx came from npm: npx -y " + npmPackage + " runs the latest, or run npm i -g " + npmPackage + "@latest")
+		return nil
+	}
+	if viaMCPB() && !e.a.has("check") {
+		e.o.done("bx runs inside Claude Desktop's bx extension; to update it, " + updateHint())
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)

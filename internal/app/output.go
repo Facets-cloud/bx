@@ -111,18 +111,25 @@ func (o out) done(msg string) {
 	}
 }
 
-// fail prints err and returns its exit code.
+// fail prints err and returns its exit code. In JSON it adds retry when
+// bx knows whether the command can run again as it is (exit.RetryOf).
 func (o out) fail(err error) int {
 	code := exit.CodeOf(err)
+	retry := exit.RetryOf(err)
 	if o.json {
-		enc := json.NewEncoder(o.errw)
-		m := map[string]any{"error": err.Error(), "code": code}
-		if lines := o.late.take(); len(lines) > 0 {
-			m["since_last_reply"] = lines
+		body := map[string]any{"error": err.Error(), "code": code}
+		if retry != "" {
+			body["retry"] = retry
 		}
-		_ = enc.Encode(m)
+		if lines := o.late.take(); len(lines) > 0 {
+			body["since_last_reply"] = lines
+		}
+		_ = json.NewEncoder(o.errw).Encode(body)
 	} else {
 		fmt.Fprintln(o.errw, "bx:", err)
+		if retry == exit.RetryCheck {
+			fmt.Fprintln(o.errw, "bx: it may have acted on the page before it failed: look at the page before running it again")
+		}
 	}
 	return code
 }

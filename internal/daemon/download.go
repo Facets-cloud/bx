@@ -27,13 +27,15 @@ type Downloaded struct {
 // DevTools client is attached to can drop a page's downloads, so bx
 // allows them for this one click, then hands them back to the browser.
 func (s *server) download(id, el, dir, name string, timeout time.Duration) (Downloaded, error) {
+	// Until the click, an error means nothing was asked of the page; the
+	// click's own error says whether it clicked.
 	dir, err := downloadDir(dir)
 	if err != nil {
-		return Downloaded{}, err
+		return Downloaded{}, unsent(err)
 	}
 	info, err := s.findTab(id)
 	if err != nil {
-		return Downloaded{}, err
+		return Downloaded{}, unsent(err)
 	}
 	ctx, cancel := context.WithTimeout(s.ctx, timeout)
 	defer cancel()
@@ -48,7 +50,7 @@ func (s *server) download(id, el, dir, name string, timeout time.Duration) (Down
 			cancel()
 			return s.downloadInTab(id, el, dir, name, timeout)
 		}
-		return Downloaded{}, upstream("allow downloads", err)
+		return Downloaded{}, unsent(upstream("allow downloads", err))
 	}
 	defer func() {
 		rctx, rcancel := context.WithTimeout(s.ctx, 5*time.Second)
@@ -86,17 +88,17 @@ func (s *server) download(id, el, dir, name string, timeout time.Duration) (Down
 func (s *server) downloadInTab(id, el, dir, name string, timeout time.Duration) (Downloaded, error) {
 	sess, err := s.session(id)
 	if err != nil {
-		return Downloaded{}, err
+		return Downloaded{}, unsent(err)
 	}
 	tmp, err := os.MkdirTemp(dir, ".bx-download-")
 	if err != nil {
-		return Downloaded{}, exit.New(exit.User, "cannot use folder %s: %v", dir, err)
+		return Downloaded{}, unsent(exit.New(exit.User, "cannot use folder %s: %v", dir, err))
 	}
 	defer os.RemoveAll(tmp)
 	ctx, cancel := context.WithTimeout(sess.ctx, timeout)
 	defer cancel()
 	if err := setTabDownloads(ctx, sess, "allow", tmp); err != nil {
-		return Downloaded{}, upstream("allow downloads", err)
+		return Downloaded{}, unsent(upstream("allow downloads", err))
 	}
 	defer func() {
 		rctx, rcancel := context.WithTimeout(s.ctx, 5*time.Second)

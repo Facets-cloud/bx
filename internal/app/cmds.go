@@ -87,7 +87,7 @@ func cmdShowTab(e env) error {
 }
 
 func cmdOpen(e env) error {
-	if err := need(e.pos, 1, "bx open <url> [--profile <name>]"); err != nil {
+	if err := need(e.pos, 1, "bx open <url> [--profile <name>] [--keep]"); err != nil {
 		return err
 	}
 	if err := browser.CheckURL(e.pos[0]); err != nil {
@@ -98,7 +98,7 @@ func cmdOpen(e env) error {
 		return err
 	}
 	var tab daemon.Tab
-	args := map[string]string{"url": e.pos[0], "profile": e.a.flags["profile"], "timeout": t}
+	args := map[string]string{"url": e.pos[0], "profile": e.a.flags["profile"], "timeout": t, "keep": e.a.flags["keep"]}
 	if err := e.call("open", args, &tab); err != nil {
 		return err
 	}
@@ -298,18 +298,20 @@ func cmdRecordStop(e env) error {
 }
 
 // cmdDone tells the browser's pages that the agent finished its browser
-// work: the on-page pointer shows "Done" and the summary, then goes away.
-// Without a running connection there is nothing to tidy, which is not an
-// error.
+// work: the on-page pointer shows "Done" and the summary, then goes away,
+// and the tabs the task opened close unless --keep-tabs (or open --keep,
+// or bx config set tabs keep) keeps them. Without a running connection
+// there is nothing to tidy, which is not an error.
 func cmdDone(e env) error {
 	summary := strings.Join(e.pos, " ")
 	var res json.RawMessage
-	err := daemon.Call(e.b.Name, daemon.Request{Op: "done", Args: map[string]string{"summary": summary}}, &res, false)
+	args := map[string]string{"summary": summary, "keep_tabs": e.a.flags["keep-tabs"]}
+	err := daemon.Call(e.b.Name, daemon.Request{Op: "done", Args: args}, &res, false)
 	if err != nil && exit.CodeOf(err) != exit.User {
 		return err
 	}
 	if len(res) > 0 && string(res) != "null" {
-		e.o.printJSON(res) // the session's title, time, actions and the tabs it opened
+		e.o.printJSON(res) // the session's title, time, actions, and the tabs it opened and closed
 		return nil
 	}
 	e.o.done("done")

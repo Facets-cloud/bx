@@ -100,8 +100,9 @@ func serveMCP(in io.Reader, out io.Writer) error {
 	wg.Wait()
 	// The client's session is over: tell the browsers it used, so their
 	// on-page pointers say Done and go away instead of waiting to time out.
+	// No tab closes: the client may only be restarting this server.
 	usedBrowsers.Range(func(name, _ any) bool {
-		_ = daemon.Call(name.(string), daemon.Request{Op: "done"}, nil, false)
+		_ = daemon.Call(name.(string), daemon.Request{Op: "done", Args: map[string]string{"keep_tabs": "true"}}, nil, false)
 		return true
 	})
 	return sc.Err()
@@ -226,8 +227,16 @@ func checkArgs(t mcpTool, args map[string]any) error {
 		strings.Join(unknown, ", "), strings.Join(slices.Sorted(maps.Keys(props)), ", "))
 }
 
+// toolError reports err, and whether the call can be made again as it is
+// (see exit.RetryOf), so the agent doesn't click or type twice.
 func toolError(err error) map[string]any {
 	msg := fmt.Sprintf("%v (exit code %d)", err, exit.CodeOf(err))
+	switch exit.RetryOf(err) {
+	case exit.RetrySafe:
+		msg = fmt.Sprintf("%v (exit code %d; safe to retry)", err, exit.CodeOf(err))
+	case exit.RetryCheck:
+		msg = fmt.Sprintf("%v (exit code %d; it may have acted on the page before it failed: look at the page before retrying)", err, exit.CodeOf(err))
+	}
 	return map[string]any{"isError": true, "content": []any{map[string]any{"type": "text", "text": msg}}}
 }
 
@@ -340,8 +349,8 @@ func readTools() []mcpTool {
 				text, err := historyText(argString(args, "session"), limit)
 				return mcpContent{text: text}, err
 			}},
-		{Name: "settings", Description: "Read bx's settings, or change one with key and value. mode, pace and typing are the defaults " +
-			"for every task (change them only when the user asks for a new default; for one task, use start). " +
+		{Name: "settings", Description: "Read bx's settings, or change one with key and value. mode, pace, typing and tabs are the defaults " +
+			"for every task (change them only when the user asks for a new default; for one task, use start or done's keep_tabs). " +
 			"The log settings are log.values, log.days, log.max and log.archive_max. " +
 			"You may only raise retention (more days, bigger limits). Lowering logging, or changing log.values, is for the user: " +
 			"the error gives the command for them to run.",
@@ -366,9 +375,11 @@ func readTools() []mcpTool {
 			run: func(args map[string]any) (mcpContent, error) { return pinsTool(args) }},
 		opTool("list_tabs", "List open tabs, optionally only those of one profile.", "tabs",
 			map[string]any{"profile": str("Profile name or folder, exact.")}, nil, map[string]string{"profile": "profile"}),
-		opTool("open", "Open a URL in a new tab; returns the tab and the page's interactive elements.", "open",
-			map[string]any{"url": str("http(s), file or about URL."), "profile": str("Profile name or folder. Default: the one last used."), "timeout": waitArg},
-			[]string{"url"}, map[string]string{"url": "url", "profile": "profile"}),
+		opTool("open", "Open a URL in a new tab; returns the tab and the page's interactive elements. "+
+			"done closes the tabs a task opened unless you keep them.", "open",
+			map[string]any{"url": str("http(s), file or about URL."), "profile": str("Profile name or folder. Default: the one last used."), "timeout": waitArg,
+				"keep": boolean("Leave this tab open when the task ends, such as a page the user should look at.")},
+			[]string{"url"}, map[string]string{"url": "url", "profile": "profile", "keep": "keep"}),
 		{Name: "snapshot", Description: "The tab's elements as an indented accessibility tree; each gets a ref like e12 for the actions. " +
 			"Prefer this to a screenshot. On a big page, pass interactive for only what can be clicked or typed in (plus headings), " +
 			"or within a ref for one part of the page.",
@@ -572,7 +583,8 @@ func actTools() []mcpTool {
 		opTool("start", "Call first in a browser task; the page's pointer shows the title between your calls. "+
 			"mode watch brings the tab you work in to the front, when the user wants to see it (\"show me\", \"let me watch\"); "+
 			"fast leaves the browser where it is. pace human slows each step down, only when the user asks for it. "+
-			"Leave out what the user didn't ask for: their settings apply. Call again to change them.", "start",
+			"Leave out what the user didn't ask for: their settings apply. Call again with the same title to change them; "+
+			"a new title before done makes done keep all the task's tabs, since bx can't tell it from another subagent's task.", "start",
 			map[string]any{"title": str("The task, in a few words."),
 				"mode":   map[string]any{"type": "string", "enum": []string{"fast", "watch"}},
 				"pace":   map[string]any{"type": "string", "enum": []string{"full", "human"}},
@@ -580,9 +592,12 @@ func actTools() []mcpTool {
 			[]string{"title"}, map[string]string{"title": "title", "mode": "task_mode", "pace": "task_pace", "typing": "task_typing"}),
 		opTool("done", "Call this once when you have finished the user's browser task, with a one-line summary such as "+
 			"\"Filled the access form, not submitted\". The pointer on the page shows Done and your summary, then goes away. "+
-			"It returns the tabs the task opened: they stay open; close the ones the user doesn't need with close_tab. "+
-			"Don't call it between steps.", "done",
-			map[string]any{"summary": str("What you did, in under 60 characters.")}, nil, map[string]string{"summary": "summary"}),
+			"It closes the tabs the task opened, except those opened with keep (tabs that were open before are never closed); "+
+			"in watch mode, or after start with a new title, it keeps them all. It returns the ones it closed and, in opened_tabs, "+
+			"the ones that stay open: close the ones the user doesn't need with close_tab. Don't call it between steps.", "done",
+			map[string]any{"summary": str("What you did, in under 60 characters."),
+				"keep_tabs": boolean("Leave every tab the task opened open, such as when the user wants to see the results.")},
+			nil, map[string]string{"summary": "summary", "keep_tabs": "keep_tabs"}),
 		opTool("close_tab", "Close a tab. Close only tabs you opened.", "close",
 			map[string]any{"tab": tab}, []string{"tab"}, map[string]string{"tab": "tab"}),
 		opTool("emulate", "Change how the tab looks to the page, for testing: viewport (390x844, 390x844@3,mobile), "+
