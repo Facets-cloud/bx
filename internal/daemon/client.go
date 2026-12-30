@@ -34,6 +34,13 @@ type Request struct {
 	// names maps the tab's refs to role and name as they were when the
 	// request arrived, for the log; the daemon fills it in.
 	names map[string]string
+
+	// Late gets what the page did after the tab's last reply, if anything,
+	// before Call returns, whether the request itself worked or not.
+	Late func([]string) `json:"-"`
+	// ReadsLate tells the daemon that Late is set. An older client leaves it
+	// out, and gets late changes in its next action's changes, as before.
+	ReadsLate bool `json:"reads_late,omitempty"`
 }
 
 // Response is the daemon's answer. Code is an exit code when Error is set,
@@ -42,6 +49,7 @@ type Response struct {
 	Data  json.RawMessage `json:"data,omitempty"`
 	Error string          `json:"error,omitempty"`
 	Code  int             `json:"code,omitempty"`
+	Since []string        `json:"since,omitempty"` // what the page did after the tab's last reply
 	Retry string          `json:"retry,omitempty"`
 }
 
@@ -94,6 +102,7 @@ func Call(browser string, req Request, out any, start bool) error {
 	for k, v := range howToWork() {
 		req.Args[k] = v
 	}
+	req.ReadsLate = req.Late != nil
 	sock, lock, log, err := paths(browser)
 	if err != nil {
 		return unsent(err)
@@ -121,6 +130,9 @@ func Call(browser string, req Request, out any, start bool) error {
 		e := exit.New(exit.Upstream, "daemon closed the connection: %v (see %s)", err, log)
 		e.Retry = retryFor(req.Op, req.Args, nil)
 		return e
+	}
+	if len(resp.Since) > 0 && req.Late != nil {
+		req.Late(resp.Since)
 	}
 	if strings.HasPrefix(resp.Error, "unknown daemon op") {
 		// The running daemon is an older bx, kept alive across an upgrade

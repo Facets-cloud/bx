@@ -374,11 +374,27 @@ func cmdWait(e env) error {
 	if e.a.has("gone") {
 		args["gone"] = "true"
 	}
-	if err := e.call("wait", args, nil); err != nil {
+	var r daemon.Waited
+	if err := e.call("wait", args, &r); err != nil {
 		return err
 	}
-	e.o.done("condition met")
+	printWait(e.o, r)
 	return nil
+}
+
+// printWait says the condition is met, and what the page did. With --quiet
+// the changes go to stderr, as late ones do: no later reply has them.
+func printWait(o out, r daemon.Waited) {
+	switch {
+	case len(r.Changes) == 0:
+		o.done("condition met")
+	case o.quiet:
+		o.gotLate(r.Changes)
+	case o.json:
+		o.printJSON(map[string]any{"ok": true, "message": "condition met", "changes": r.Changes})
+	default:
+		fmt.Fprintf(o.w, "condition met\n  %s\n", strings.Join(r.Changes, "\n  "))
+	}
 }
 
 // cmdBatch runs a JSON list of steps on one tab in one call.

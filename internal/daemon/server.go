@@ -163,7 +163,25 @@ func (s *server) handle(conn net.Conn) {
 	resp := Response{}
 	began, title := time.Now(), s.taskTitle(req.Args["session"])
 	req.names = s.refNames(req.Args["tab"])
+	var since []string
+	tab := req.Args["tab"]
+	if tab != "" {
+		s.waitOut(tab)
+	}
+	late := tab != "" && req.ReadsLate && req.Op != "close"
+	if late && req.Op != "wait" {
+		since = s.late(tab, req.Op)
+	}
 	data, err := s.dispatch(req)
+	if late && req.Op == "wait" {
+		// What changed is what the wait was for: its result, or on an error
+		// what the page did instead.
+		if lines := s.late(tab, req.Op); err != nil {
+			since = lines
+		} else {
+			data = Waited{OK: true, Changes: lines}
+		}
+	}
 	took := time.Since(began)
 	if title == "" || req.Op == "start" {
 		title = s.taskTitle(req.Args["session"]) // set by this request
@@ -175,6 +193,7 @@ func (s *server) handle(conn net.Conn) {
 		resp = errorResponse(err)
 		resp.Retry = retryFor(req.Op, req.Args, err)
 	}
+	resp.Since = since
 	_ = json.NewEncoder(conn).Encode(resp)
 	_ = conn.Close() // the client has its answer; the log write doesn't hold it up
 	s.audit(req, title, data, err, took)
@@ -208,6 +227,7 @@ func (s *server) dispatch(req Request) (any, error) {
 		}
 		if err == nil {
 			tab.Page = s.changes(tab.ID)
+			s.tell(tab)
 		}
 		return tab, err
 	case "show":

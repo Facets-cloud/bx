@@ -119,12 +119,18 @@ in the tab's own page first. To run a script inside a frame, pass the
    One fill call sets several fields: text fields are typed into, a select
    takes an option's value or visible text, a checkbox or radio takes true
    or false.
-3. Read the action's result. Every action waits for the page to settle,
+3. Read the action's result. Every action waits for its effect to show,
    then reports `navigated`, `url`, `title`, `new_tabs` and `dialog`, and,
    once the tab has a snapshot, `changes`: what appeared (`+ e61 button
    "Next"`), disappeared (`- e40 e41`) or changed (`~ e27 combobox
    value="India"`). Validation errors show up there too. Refs stay the same
    while an element stays on the page, so you rarely need a new snapshot.
+   What the page did after that reply (a slow save, a late redirect) comes
+   first in the reply to your next action or snapshot on the tab, under
+   `since the last reply:` (`since_last_reply` in JSON). Its refs work. A
+   read, such as `bx eval`, only says that the page changed. To see a slow
+   result now, use `bx wait`: it reports `changes` too. Long lists stop at
+   40 lines and say so.
 4. Take a new snapshot after a navigation or a big page change. A ref from
    an old snapshot fails with exit 1 and says so.
 

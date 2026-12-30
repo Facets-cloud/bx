@@ -553,6 +553,13 @@ func (sess *tabSession) evalInFrame(ctx context.Context, ref, src string) (json.
 	return evalResult(res.Result, res.ExceptionDetails)
 }
 
+// Waited is the result of a wait: what the page did since the tab's last
+// reply, as an action's changes, if anything.
+type Waited struct {
+	OK      bool     `json:"ok"`
+	Changes []string `json:"changes,omitempty"`
+}
+
 // wait polls until text appears, or an element matches (or, with gone,
 // until it no longer does). Text counts in the tab's frames too.
 func (s *server) wait(id, text, el string, gone bool, timeout time.Duration) (any, error) {
@@ -674,7 +681,11 @@ func (s *server) snapshot(id string, timeout time.Duration) (Snapshot, error) {
 	ctx, cancel := context.WithTimeout(sess.ctx, timeout)
 	defer cancel()
 	sess.indicate(ctx, "Read the page", "")
-	return sess.takeSnapshot(ctx)
+	snap, err := sess.takeSnapshot(ctx)
+	if err == nil {
+		sess.told = place{snap.URL, snap.Title}
+	}
+	return snap, err
 }
 
 // scrollEndJS scrolls an element's content to the end, as a person

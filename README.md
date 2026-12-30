@@ -65,12 +65,18 @@ e27 combobox "Country" value="India"
 It acts by ref (`click e12`), by role and name (`button "Next"`, or
 `textbox "Email" #2` for the second), or by CSS selector. A role and name
 waits up to 10 s for the element to appear, so a `batch` can plan screens it
-hasn't seen yet. After each action bx waits the way a person would, for a
-navigation the action started to finish and then for the page to go 100 ms
-without changing, and returns only what changed: `+` added, `-` removed,
-`~` changed. After a new page it returns the new screen instead. Refs stay
-the same while an element stays on the page, so the agent rarely needs a
-second snapshot.
+hasn't seen yet. bx answers an action as soon as its effect shows on the
+page, or once a navigation it started has loaded, and returns only what
+changed: `+` added, `-` removed, `~` changed. When nothing shows, it waits at
+least 200 ms and for the page to go quiet. After a new page it returns the
+new screen instead. A command sent right after a fast answer first waits out
+those 200 ms and the quiet (3 s at most), so it doesn't act on a "Loading...".
+What the page does later comes first in the reply to the
+next action or snapshot on the tab, under `since the last reply:`
+(`since_last_reply` in JSON); a read, such as `eval`, only says that the page
+changed. `bx wait` returns what changed while it waited. Refs stay the same
+while an element stays on the page, so the agent rarely needs a second
+snapshot.
 
 Measured:
 
